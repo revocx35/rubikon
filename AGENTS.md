@@ -1,7 +1,7 @@
 # AGENTS.md — working on Rubikon
 
-Guidance for AI coding agents (and humans) changing this repo. Rubikon is the renamed
-Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
+Guidance for AI coding agents (and humans) changing this repo. Rubikon: the Edpuzzle
+solver plus the General homework hand-in desk.
 
 ## Non-negotiable rules
 

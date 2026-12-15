@@ -32,7 +32,7 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir -r /app/requirements.txt
 
 COPY app /app/app
-COPY docker/supervisord.conf /etc/supervisor/conf.d/edpuzzle-auto.conf
+COPY docker/supervisord.conf /etc/supervisor/conf.d/rubikon.conf
 COPY docker/user.js /opt/edpuzzle/user.js
 COPY ext/edpuzzle_ai.xpi /opt/edpuzzle/ext/edpuzzle_ai.xpi
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh

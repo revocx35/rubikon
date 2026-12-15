@@ -83,8 +83,8 @@ F-Droid repo. The server needs nothing extra beyond the `rubikon-android` OAuth2
 ## Install
 
 ```bash
-git clone https://github.com/revocx35/edpuzzle-auto.git
-cd edpuzzle-auto
+git clone https://github.com/revocx35/rubikon.git
+cd rubikon
 cp .env.example .env          # optional: pin API_TOKEN
 docker compose up -d --build
 ```

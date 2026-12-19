@@ -121,7 +121,9 @@ up to eight fonts (8 MB each) and remove them individually. Your existing font s
 variation, fill the same glyph sheet several times and build a separate font from each sample. Include
 Turkish letters in each sample if you want those letters to vary too.
 
-Rubikon picks a font for each character from the fonts that contain it. The agent sets `paper: true` on
+Rubikon picks a font for each character from the fonts that contain it. Even with one font, letters vary
+slightly in size, tilt, slant, spacing, position and stroke weight. Each line follows a gently drifting
+baseline. These effects apply automatically to newly rendered pages. The agent sets `paper: true` on
 `submit_homework` when a task needs it — send the answer text instead of a PDF and Rubikon renders it in your
 letters on photographed paper. `paper` without a font is refused, never silently typed.
 

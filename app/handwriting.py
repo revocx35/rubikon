@@ -154,8 +154,16 @@ def _paper(rng: random.Random) -> Image.Image:
 
 
 @dataclass
+class Glyph:
+    text: str
+    font: ImageFont.FreeTypeFont
+    scale_x: float
+    advance: float
+
+
+@dataclass
 class Word:
-    runs: list[tuple[str, ImageFont.FreeTypeFont, float]]
+    runs: list[Glyph]
     width: float
 
 
@@ -169,22 +177,18 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
         for word in raw.split():
             runs = []
             size = 0.0
-            if len(fonts) == 1 and len(word) < 128 and primary.getlength(word) <= width:
-                # Keep kerning and ligatures for existing single-font setups.
-                size = primary.getlength(word)
-                runs.append((word, primary, size))
-            else:
-                for char in word:
-                    choices = [font for font, cmap in fonts if ord(char) in cmap]
-                    font = rng.choice(choices) if choices else primary
-                    advance = font.getlength(char)
-                    if runs and size + advance > width:
-                        if line:
-                            lines.append(line)
-                        lines.append([Word(runs, size)])
-                        line, used, runs, size = [], 0.0, [], 0.0
-                    runs.append((char, font, advance))
-                    size += advance
+            for char in word:
+                choices = [font for font, cmap in fonts if ord(char) in cmap]
+                font = rng.choice(choices) if choices else primary
+                scale_x = rng.uniform(0.96, 1.04)
+                advance = max(0.0, font.getlength(char) * scale_x + rng.uniform(-0.55, 0.65))
+                if runs and size + advance > width:
+                    if line:
+                        lines.append(line)
+                    lines.append([Word(runs, size)])
+                    line, used, runs, size = [], 0.0, [], 0.0
+                runs.append(Glyph(char, font, scale_x, advance))
+                size += advance
             if line and used + size > width:
                 lines.append(line)
                 line, used = [], 0.0
@@ -194,25 +198,56 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
     return lines
 
 
+def _glyph_mask(glyph: Glyph, rng: random.Random) -> tuple[Image.Image, int, int]:
+    """Transform around the baseline, allowing room for accents and overhangs."""
+    left, top, right, bottom = map(round, glyph.font.getbbox(glyph.text, anchor="ls"))
+    pad = 8
+    x, y = pad - left, pad - top
+    mask = Image.new("L", (right - left + 2 * pad, bottom - top + 2 * pad))
+    ImageDraw.Draw(mask).text((x, y), glyph.text, font=glyph.font, anchor="ls", fill=232)
+    weight = rng.uniform(-0.12, 0.16)
+    edge = ImageFilter.MaxFilter(3) if weight > 0 else ImageFilter.MinFilter(3)
+    mask = Image.blend(mask, mask.filter(edge), abs(weight))
+
+    # Pillow maps output back to source. Combine small-angle rotation, slant,
+    # scaling and vertical jitter in one resampling pass to keep strokes sharp.
+    angle = rng.uniform(-0.032, 0.032)
+    a, b = 1 / glyph.scale_x, angle + rng.uniform(-0.04, 0.04)
+    d, e = -angle, rng.uniform(0.96, 1.04)
+    matrix = (a, b, x - a * x - b * y, d, e, y - d * x - e * y + rng.uniform(-0.65, 0.65))
+    mask = mask.transform(mask.size, Image.Transform.AFFINE, matrix, Image.Resampling.BICUBIC)
+    return mask, x, y
+
+
+def _baseline(rng: random.Random) -> list[float]:
+    """Smoothly join irregularly spaced heights across the entire line, including gaps."""
+    curve = []
+    start = rng.uniform(-4, 4)
+    while len(curve) < PAGE[0]:
+        end = rng.uniform(-4, 4)
+        span = rng.randint(165, 300)
+        for i in range(min(span, PAGE[0] - len(curve))):
+            t = i / span
+            curve.append(start + (end - start) * t * t * (3 - 2 * t))
+        start = end
+    return curve
+
+
 def _write_page(page: Image.Image, lines: list[list[Word]], space: float, rng: random.Random):
-    """Draw on a shared baseline, then rotate each word as a unit."""
     y = MARGIN_TOP
     for index, line in enumerate(lines):
         if y + LINE_H > PAGE[1] - MARGIN_BOTTOM:
             return lines[index:]
+        baseline = _baseline(rng)
         x = MARGIN_X + rng.uniform(-2, 2)
         for word in line:
-            jitter = rng.uniform(-1.6, 1.6)
-            ink = tuple(max(0, min(255, c + rng.randint(-9, 9))) for c in INK)
-            patch = Image.new("RGBA", (int(word.width) + 24, LINE_H + 20))
-            draw = ImageDraw.Draw(patch)
-            cursor = 10.0
-            for text, font, advance in word.runs:
-                draw.text((cursor, FONT_PX + 6), text, font=font, anchor="ls", fill=(*ink, 232))
-                cursor += advance
-            rotated = patch.rotate(jitter, resample=Image.Resampling.BICUBIC, expand=True)
-            page.paste(rotated, (int(x - 10), int(y - 4 - rng.uniform(0, 1.8))), rotated)
-            x += word.width + space
+            ink = tuple(c + rng.randint(-9, 9) for c in INK)
+            for glyph in word.runs:
+                mask, ox, oy = _glyph_mask(glyph, rng)
+                drift = baseline[min(round(x + glyph.advance / 2), PAGE[0] - 1)]
+                page.paste(ink, (round(x) - ox, y + FONT_PX + round(drift) - oy), mask)
+                x += glyph.advance
+            x += space
         y += LINE_H
     return []
 

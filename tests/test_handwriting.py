@@ -1,3 +1,4 @@
+import random
 from pathlib import Path
 
 import pytest
@@ -64,3 +65,25 @@ def test_mixed_letters_are_seeded(samples, tmp_path, monkeypatch):
     seen.clear()
     hw.render_pdf(text, output, seed="same")
     assert seen == first
+
+
+def test_single_font_varies_repeated_glyphs_and_wraps(samples):
+    fonts = [hw._load(samples[0])]
+    text = "a" * 45
+    lines = hw._wrap(fonts, text, 150, 10, random.Random(12))
+    assert all(sum(w.width for w in line) + 10 * (len(line) - 1) <= 150 for line in lines)
+    glyphs = [g for line in lines for word in line for g in word.runs]
+    assert len(glyphs) == len(text)
+    assert len({g.advance for g in glyphs}) > 1
+    assert len({hw._glyph_mask(g, random.Random(i))[0].tobytes() for i, g in enumerate(glyphs)}) > 1
+    assert lines == hw._wrap(fonts, text, 150, 10, random.Random(12))
+
+
+def test_baseline_is_smooth_bounded_and_seeded():
+    curve = hw._baseline(random.Random(42))
+    assert curve == hw._baseline(random.Random(42))
+    assert curve != hw._baseline(random.Random(43))
+    assert len(curve) == hw.PAGE[0]
+    assert max(curve) - min(curve) > 3
+    assert max(map(abs, curve)) <= 5
+    assert max(abs(a - b) for a, b in zip(curve, curve[1:])) < 0.08

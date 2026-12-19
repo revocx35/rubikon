@@ -204,8 +204,11 @@ font remains active alongside content-addressed files in its `.variants` directo
 removes one entry; omitting it clears the set. An empty set raises `no_font`.
 
 For multiple fonts, fontTools reads Unicode coverage. The homework id seeds per-character choices in stable
-font order. Wrapping and drawing share the selected faces and advances, and each word rotates as a unit.
-Single-font words retain Pillow shaping. The same text, id and font set reproduce the same letter choices.
+font order. Even with one font, layout picks each glyph’s width and spacing before wrapping. Drawing uses
+those same advances, varies stroke weight with a light mask filter, and combines height, width, slant,
+rotation and vertical jitter in one affine pass about the baseline. Each line interpolates between seeded
+heights (±4 px) across word boundaries. The same text, id and font set reproduce the same letter choices
+and geometry. Rendering individual characters does not preserve whole-word ligatures.
 
 ## Security model
 

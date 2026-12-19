@@ -1,10 +1,6 @@
-"""Handwriting rendering: turn submission text into a page image that looks like a photo of paper.
+"""Render text in uploaded handwriting fonts with a grayscale flatbed scan finish.
 
-The agent sets `paper` on a submission when the homework is one a teacher expects written by hand. The text is
-drawn with the owner's own handwriting font over generated paper, then pushed through the effects a phone photo
-of a sheet has: uneven light, grain, a small tilt, softness and JPEG. Nothing here touches the solver.
-
-Settings accepts multiple handwriting fonts. Without one, paper rendering is refused.
+Settings accepts multiple fonts. Without one, paper rendering is refused.
 """
 from __future__ import annotations
 
@@ -19,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 DPI = 150
 PAGE = (1240, 1754)          # A4 at 150 dpi
@@ -28,7 +24,7 @@ MARGIN_TOP = 140
 MARGIN_BOTTOM = 150
 FONT_PX = 40
 LINE_H = 68
-INK = (26, 31, 58)
+INK = 40
 MAX_PAGES = 12
 MAX_FONTS = 8
 MAX_BYTES = 8 * 1024 * 1024
@@ -143,14 +139,11 @@ def _fonts(cfg):
 
 
 def _paper(rng: random.Random) -> Image.Image:
-    base = Image.new("RGB", PAGE, (247, 245, 238))
-    noise = Image.effect_noise(PAGE, 9).convert("L")
-    base = Image.blend(base, Image.merge("RGB", (noise, noise, noise)), 0.06)
-    draw = ImageDraw.Draw(base)
-    for _ in range(90):
-        x, y = rng.randrange(PAGE[0]), rng.randrange(PAGE[1])
-        draw.point((x, y), fill=(236, 232, 222))
-    return base
+    """Low-frequency paper shading, slightly darker towards the scan bed's foot."""
+    field = Image.new("L", (9, 12))
+    field.putdata([round(242 - 4 * y / 11 + rng.uniform(-2, 2))
+                   for y in range(12) for _ in range(9)])
+    return field.resize(PAGE, Image.Resampling.BICUBIC)
 
 
 @dataclass
@@ -241,7 +234,7 @@ def _write_page(page: Image.Image, lines: list[list[Word]], space: float, rng: r
         baseline = _baseline(rng)
         x = MARGIN_X + rng.uniform(-2, 2)
         for word in line:
-            ink = tuple(c + rng.randint(-9, 9) for c in INK)
+            ink = INK + rng.randint(-9, 9)
             for glyph in word.runs:
                 mask, ox, oy = _glyph_mask(glyph, rng)
                 drift = baseline[min(round(x + glyph.advance / 2), PAGE[0] - 1)]
@@ -252,29 +245,29 @@ def _write_page(page: Image.Image, lines: list[list[Word]], space: float, rng: r
     return []
 
 
-def _photograph(page: Image.Image, rng: random.Random) -> Image.Image:
-    """Light falloff, grain, a small rotation and softness — the camera, not the pen."""
-    light = Image.new("L", PAGE, 255)
-    ldraw = ImageDraw.Draw(light)
-    ldraw.ellipse((-PAGE[0] * 0.25, -PAGE[1] * 0.2, PAGE[0] * 1.15, PAGE[1] * 0.9), fill=255)
-    ldraw.ellipse((PAGE[0] * 0.05, PAGE[1] * 0.05, PAGE[0] * 0.95, PAGE[1] * 0.95), fill=232)
-    page = Image.composite(page, Image.new("RGB", PAGE, (196, 192, 184)), light.point(lambda v: v))
+def _scan(page: Image.Image, rng: random.Random) -> Image.Image:
+    """Place a slightly skewed sheet on a white bed and add correlated sensor grain."""
+    w, h = PAGE
+    sheet = page.resize((w - 44, h - 52), Image.Resampling.LANCZOS)
+    # A narrow lip at the leading edge, not a radial camera vignette.
+    draw = ImageDraw.Draw(sheet)
+    draw.line((0, 0, sheet.width - 1, 0), fill=rng.randint(175, 205))
+    draw.line((0, 1, sheet.width - 1, 1), fill=249)
+    bed = Image.new("L", PAGE, 255)
+    bed.paste(sheet, (rng.randint(22, 29), rng.randint(12, 17)))
+    bed = bed.rotate(rng.uniform(-0.24, 0.24), resample=Image.Resampling.BICUBIC, fillcolor=255)
 
-    noise = Image.effect_noise(PAGE, 6).convert("L")
-    page = Image.blend(page, Image.merge("RGB", (noise, noise, noise)), 0.045)
-    page = page.rotate(rng.uniform(-0.9, 0.9), resample=Image.Resampling.BICUBIC, expand=False, fillcolor=(240, 238, 231))
-    return page.filter(ImageFilter.GaussianBlur(0.45))
-
-
-def _jpeg_round_trip(page: Image.Image, rng: random.Random) -> Image.Image:
-    buf = io.BytesIO()
-    page.save(buf, "JPEG", quality=rng.randint(62, 74), optimize=True)
-    data = buf.getvalue()
-    return Image.open(io.BytesIO(data)).convert("RGB")
+    # Use the homework RNG, not Pillow's unseeded effect_noise. The grain is
+    # correlated across adjacent pixels but disappears on the white surround.
+    noise = Image.frombytes("L", PAGE, rng.randbytes(w * h))
+    noise = noise.filter(ImageFilter.GaussianBlur(0.74))
+    noise = noise.point(lambda p: 128 + (p - 127.5) * 0.095)
+    textured = ImageChops.add(bed, noise, offset=-128)
+    return Image.composite(bed, textured, bed.point(lambda p: 255 if p == 255 else 0))
 
 
 def render_pdf(text: str, out_path: Path, seed: str = "", cfg: dict | None = None) -> int:
-    """Render [text] as a handwritten, photographed page set; returns the page count."""
+    """Render [text] as a handwritten, scan-style page set; returns the page count."""
     body = (text or "").strip()
     if not body:
         raise HandwritingError("The submission is empty.", "empty")
@@ -287,13 +280,12 @@ def render_pdf(text: str, out_path: Path, seed: str = "", cfg: dict | None = Non
     while pending and len(pages) < MAX_PAGES:
         page = _paper(rng)
         pending = _write_page(page, pending, space, rng)
-        pages.append(_photograph(page, rng))
+        pages.append(_scan(page, rng))
     if not pages:
         raise HandwritingError("Nothing could be rendered.", "empty")
 
-    pages = [_jpeg_round_trip(p, rng) for p in pages]
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     first, rest = pages[0], pages[1:]
-    first.save(out_path, "PDF", resolution=DPI, save_all=True, append_images=rest)
+    first.save(out_path, "PDF", resolution=DPI, quality=97, save_all=True, append_images=rest)
     return len(pages)

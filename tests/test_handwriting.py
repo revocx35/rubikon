@@ -87,3 +87,32 @@ def test_baseline_is_smooth_bounded_and_seeded():
     assert max(curve) - min(curve) > 3
     assert max(map(abs, curve)) <= 5
     assert max(abs(a - b) for a, b in zip(curve, curve[1:])) < 0.08
+
+
+def test_flatbed_pages_match_scan_profile(samples, tmp_path):
+    from PIL import ImageStat
+    from pypdf import PdfReader
+
+    hw.save_font(samples[0])
+    path = tmp_path / "scan.pdf"
+    text = "İstanbul, çiçek, ışık, öğle, Şişli.\n" * 25
+
+    def render():
+        assert hw.render_pdf(text, path, seed="scan") == 2
+        images = []
+        for page in PdfReader(path).pages:
+            image = page.images[0].image
+            assert image is not None
+            images.append(image)
+        return images
+
+    pages = render()
+    for page in pages:
+        assert page.mode == "L"
+        assert page.getpixel((0, 0)) == 255
+        assert page.crop((90, 120, 800, 220)).getextrema()[0] < 100
+        paper = ImageStat.Stat(page.crop((48, 650, 100, 850)))
+        assert 235 < paper.mean[0] < 245
+        assert 2 < paper.stddev[0] < 4.5
+    assert pages[0].crop((800, 500, 900, 600)).tobytes() != pages[1].crop((800, 500, 900, 600)).tobytes()
+    assert [p.tobytes() for p in pages] == [p.tobytes() for p in render()]

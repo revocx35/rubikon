@@ -197,7 +197,8 @@ submitted…uploaded ──(classroom watch: turned in)──► finished   (any
 
 A homework a teacher expects on real paper is submitted with `paper: true` (agent only: `submit_homework` /
 `revise_homework`). `app/handwriting.py` then draws the answer text with the owner's own font over generated
-paper and photographs it — lighting falloff, grain, a sub-degree tilt, softness, JPEG — and stores the result as
+paper and simulates a grayscale flatbed scan. The renderer adds a thin leading edge, slight skew and
+seeded fine grain on a white surround. It uses no source scans at runtime and stores the result as
 the submission PDF, so the review, the Classroom draft and the hand-in all work unchanged. There is no font in
 the repo. Settings accepts repeated `file` fields (up to eight TTF/OTF fonts, 8 MB each). The original
 font remains active alongside content-addressed files in its `.variants` directory. DELETE with `font_id`

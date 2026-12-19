@@ -36,7 +36,7 @@ INSTRUCTIONS = (
     "a report the teacher expects on real paper, or any homework where a typed/printed "
     "submission would look off), do not build a typed PDF: call submit_homework with "
     "paper=true and put the whole answer text in `submission` — Rubikon renders it in the "
-    "owner's own handwriting font on photographed paper. Leave paper=false for assignments "
+    "owner's own handwriting font in a scan-style PDF. Leave paper=false for assignments "
     "that are naturally digital (worksheets to type into, presentations, documents). "
     "Rubikon's own model reviews the submission for human-likeness and completeness. "
     "Poll homework_status: state 'revise' carries review problems — call revise_homework with "
@@ -180,8 +180,8 @@ def build(store, runner) -> FastMCP:
 
         Set paper=true when the homework has to look written by hand (a teacher
         who wants it on real paper): send no pdf_base64 and put the whole answer in
-        `submission` — it is rendered in the owner's handwriting on photographed
-        paper. A pdf_base64 still wins when both are given.
+        `submission` — it is rendered in the owner's handwriting as a grayscale
+        scan-style PDF. A pdf_base64 still wins when both are given.
         """
         try:
             homework = homework_mod.submit(

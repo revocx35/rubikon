@@ -116,8 +116,12 @@ that one port. Put it behind HTTPS with forward auth for humans and a token for 
 
 ## Paper homework (handwriting)
 
-Some homework has to look written by hand. Upload a font of your own handwriting in Settings (fill a glyph
-sheet on paper, scan it, build a TTF with a service such as Calligraphr), then the agent sets `paper: true` on
+In **Settings → Handwriting**, select one or more TTF or OTF files and click **Add fonts**. You can keep
+up to eight fonts (8 MB each) and remove them individually. Your existing font stays active. For subtle
+variation, fill the same glyph sheet several times and build a separate font from each sample. Include
+Turkish letters in each sample if you want those letters to vary too.
+
+Rubikon picks a font for each character from the fonts that contain it. The agent sets `paper: true` on
 `submit_homework` when a task needs it — send the answer text instead of a PDF and Rubikon renders it in your
 letters on photographed paper. `paper` without a font is refused, never silently typed.
 

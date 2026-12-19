@@ -121,17 +121,17 @@
   <section class="panel">
     <h2>Handwriting (paper homework)</h2>
     <p class="hint" style="margin-bottom:12px">
-      Upload a font of your own handwriting (fill a glyph sheet on paper, scan it, let Calligraphr or a
-      similar tool build the TTF). The agent then sets <code>paper</code> on a submission that a teacher
-      expects written by hand, and the text is drawn in your letters on photographed paper.
-      Without a font, <code>paper</code> refuses rather than falling back to a typed page.
+      Add up to 8 TTF or OTF files (8 MB each). For natural variation, use different samples of your
+      own handwriting. Rubikon randomly picks a font for each character from those that include it.
+      Uploading more fonts keeps the ones already here. Exact duplicates are ignored.
     </p>
-    <p class="hint" id="hwState" style="margin-bottom:12px">checking…</p>
-    <div class="row">
-      <input id="hwFont" type="file" accept=".ttf,.otf,font/ttf,font/otf">
-      <button class="small primary" id="hwUpload" type="button">Upload font</button>
-      <button class="small ghost" id="hwRemove" type="button">Remove font</button>
+    <p class="hint" id="hwState" aria-live="polite">Checking fonts…</p>
+    <div id="hwFonts"></div>
+    <div class="row" style="margin-top:12px">
+      <input id="hwFont" type="file" multiple accept=".ttf,.otf,font/ttf,font/otf" aria-label="Handwriting fonts">
+      <button class="small primary" id="hwUpload" type="button">Add fonts</button>
     </div>
+    <p id="hwResult" class="notice" role="status" hidden></p>
   </section>
 
   <section class="panel">
@@ -187,6 +187,6 @@
 
   <footer class="foot" id="about">Rubikon</footer>
 </main>
-<script src="/static/settings.js"></script>
+<script src="/static/settings.js?v=2"></script>
 </body>
 </html>

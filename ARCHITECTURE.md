@@ -199,9 +199,13 @@ A homework a teacher expects on real paper is submitted with `paper: true` (agen
 `revise_homework`). `app/handwriting.py` then draws the answer text with the owner's own font over generated
 paper and photographs it — lighting falloff, grain, a sub-degree tilt, softness, JPEG — and stores the result as
 the submission PDF, so the review, the Classroom draft and the hand-in all work unchanged. There is no font in
-the repo: the owner uploads one TTF built from a filled glyph sheet (Settings → Handwriting), and `paper`
-refuses with `no_font` rather than silently falling back to a typed page. Rendering is deterministic per
-homework id, so a re-render reproduces the same pages.
+the repo. Settings accepts repeated `file` fields (up to eight TTF/OTF fonts, 8 MB each). The original
+font remains active alongside content-addressed files in its `.variants` directory. DELETE with `font_id`
+removes one entry; omitting it clears the set. An empty set raises `no_font`.
+
+For multiple fonts, fontTools reads Unicode coverage. The homework id seeds per-character choices in stable
+font order. Wrapping and drawing share the selected faces and advances, and each word rotates as a unit.
+Single-font words retain Pillow shaping. The same text, id and font set reproduce the same letter choices.
 
 ## Security model
 

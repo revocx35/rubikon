@@ -34,9 +34,7 @@ function load(data) {
   $("telerouterState").textContent = data.telerouter_token_set
     ? "stored — leave blank to keep it"
     : "no token stored";
-  $("hwState").textContent = data.handwriting_available
-    ? `In use: ${data.handwriting_font}`
-    : "No font uploaded — paper submissions will be refused.";
+  showFonts(data.handwriting_fonts);
   $("telerouterCa").textContent = data.telerouter_ca_sha256
     ? `TLS: pinned to telerouter's CA, sha256 ${data.telerouter_ca_sha256} — compare it with the MCP access page.`
     : "TLS: the CA is fetched and pinned on the first call.";
@@ -60,6 +58,61 @@ function load(data) {
   $("about").textContent = `Rubikon · extension ${data.extension_version || "?"} · ` +
     (data.model_configured ? "model ready" : "model not configured");
 }
+
+function showFonts(fonts) {
+  $("hwState").textContent = fonts.length
+    ? `${fonts.length} of 8 fonts in use`
+    : "No fonts uploaded. Paper submissions require at least one font.";
+  $("hwFonts").replaceChildren();
+  for (const font of fonts) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const label = document.createElement("span");
+    label.textContent = font.name;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "small ghost";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove ${font.name}`);
+    remove.addEventListener("click", () => changeFonts(font.id));
+    row.append(label, remove);
+    $("hwFonts").append(row);
+  }
+}
+
+async function changeFonts(id) {
+  const result = $("hwResult");
+  const input = $("hwFont");
+  const controls = [input, $("hwUpload"), ...$("hwFonts").querySelectorAll("button")];
+  controls.forEach(el => { el.disabled = true; });
+  result.hidden = false;
+  result.className = "notice";
+  result.textContent = id ? "Removing…" : "Uploading…";
+  try {
+    let url = "/api/settings/handwriting";
+    let options;
+    if (id) {
+      url += `?font_id=${encodeURIComponent(id)}`;
+      options = { method: "DELETE" };
+    } else {
+      if (!input.files.length) throw new Error("Choose at least one font first.");
+      const body = new FormData();
+      for (const file of input.files) body.append("file", file);
+      options = { method: "POST", body };
+    }
+    const data = await api(url, options);
+    showFonts(data.handwriting_fonts);
+    if (!id) input.value = "";
+    result.hidden = true;
+  } catch (err) {
+    result.className = "notice err";
+    result.textContent = err.message;
+  } finally {
+    controls.forEach(el => { el.disabled = false; });
+  }
+}
+
+$("hwUpload").addEventListener("click", () => changeFonts());
 
 async function refresh() {
   try {

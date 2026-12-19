@@ -199,6 +199,7 @@ def get_settings():
     ctx = require()
     cfg = ctx.store.config()
     llm = llm_mod.from_config(cfg)
+    fonts = handwriting.font_list(cfg)
     return {
         "ok": True,
         "llm_provider": cfg.get("llm_provider", "openai"),
@@ -217,8 +218,9 @@ def get_settings():
         "telerouter_ca": str(classroom.ca_path(cfg)) if cfg.get("telerouter_url") else "",
         "telerouter_ca_sha256": classroom.ca_sha(cfg) if cfg.get("telerouter_url") else "",
         "model_configured": llm.configured(),
-        "handwriting_available": handwriting.configured(cfg),
-        "handwriting_font": handwriting.font_path(cfg).name if handwriting.configured(cfg) else "",
+        "handwriting_available": bool(fonts),
+        "handwriting_font": fonts[0]["name"] if fonts else "",
+        "handwriting_fonts": fonts,
         "api_token": ctx.store.token(),
         "mcp_url": "/mcp/",
         "extension_version": CTX.extension_version,
@@ -265,21 +267,25 @@ def save_settings(body: SettingsIn):
 
 
 @router.post("/api/settings/handwriting")
-async def upload_handwriting_font(file: UploadFile = File(...)):
-    """Store the owner's handwriting font (a TTF generated from a filled glyph sheet)."""
+def upload_handwriting_font(file: list[UploadFile] = File(...)):
     ctx = require()
-    data = await file.read(8 * 1024 * 1024 + 1)
+    if len(file) > handwriting.MAX_FONTS:
+        raise HTTPException(status_code=400, detail=f"Select at most {handwriting.MAX_FONTS} fonts.")
     try:
-        handwriting.save_font(data, ctx.store.config())
+        handwriting.save_fonts([(f.filename or "font.ttf", f.file.read(handwriting.MAX_BYTES + 1))
+                                for f in file], ctx.store.config())
     except handwriting.HandwritingError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return get_settings()
 
 
 @router.delete("/api/settings/handwriting")
-def delete_handwriting_font():
+def delete_handwriting_font(font_id: str | None = None):
     ctx = require()
-    handwriting.remove_font(ctx.store.config())
+    try:
+        handwriting.remove_font(ctx.store.config(), font_id)
+    except handwriting.HandwritingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return get_settings()
 
 

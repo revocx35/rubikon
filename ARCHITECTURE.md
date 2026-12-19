@@ -211,6 +211,11 @@ rotation and vertical jitter in one affine pass about the baseline. Each line in
 heights (±4 px) across word boundaries. The same text, id and font set reproduce the same letter choices
 and geometry. Rendering individual characters does not preserve whole-word ligatures.
 
+Before mixing, every face is normalised (`_normalise`): it is reloaded at the size that gives an x-height of
+`X_HEIGHT` (0.4 × `FONT_PX`, Caveat's own), and its median x-letter ink bottom becomes a per-glyph `dy` so the
+letters sit on the baseline. Uploaded handwriting fonts are often small and drawn high in the em box (the owner's
+'My Handwriting' sat ~0.3 em up at half Caveat's size), which made mixed letters jump. Scale is clamped to 0.5–2.5×.
+
 ## Security model
 
 - SSO (authentik forward auth) in front of the UI and API; `/mcp` and `/agent/*` bypass SSO

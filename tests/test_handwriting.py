@@ -116,3 +116,47 @@ def test_flatbed_pages_match_scan_profile(samples, tmp_path):
         assert 2 < paper.stddev[0] < 4.5
     assert pages[0].crop((800, 500, 900, 600)).tobytes() != pages[1].crop((800, 500, 900, 600)).tobytes()
     assert [p.tobytes() for p in pages] == [p.tobytes() for p in render()]
+
+
+def _small_and_high(data: bytes) -> bytes:
+    """The same face drawn at half size and lifted 0.3 em, like the owner's uploaded handwriting font."""
+    from io import BytesIO
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+
+    with TTFont(BytesIO(data)) as face:
+        upem, glyf, glyphs = face["head"].unitsPerEm, face["glyf"], face.getGlyphSet()
+        for name in face.getGlyphOrder():
+            rec = DecomposingRecordingPen(glyphs)
+            glyphs[name].draw(rec)
+            pen = TTGlyphPen(None)
+            rec.replay(TransformPen(pen, (0.5, 0, 0, 0.5, 0, 0.3 * upem)))
+            glyf[name] = pen.glyph()
+        buf = BytesIO()
+        face.save(buf)
+        return buf.getvalue()
+
+
+def test_faces_are_normalised_to_one_size_and_baseline(samples):
+    ref_font, _ = hw._load(samples[0])
+    odd = _small_and_high(samples[0])
+    font, _ = hw._load(odd)
+    h, bottom = hw._ink(font)
+    assert h < hw._ink(ref_font)[0] * 0.7 and bottom < -5    # small and floating before the fix
+    for data, face in ((odd, font), (samples[0], ref_font)):
+        scaled, dy = hw._normalise(data, face)
+        h, bottom = hw._ink(scaled)
+        assert abs(h - hw.X_HEIGHT) <= 2 and abs(bottom + dy) <= 1
+
+
+def test_render_uses_normalised_faces(samples):
+    hw.save_font(samples[0])
+    hw.save_font(_small_and_high(samples[0]))
+    fonts = hw._fonts(None)
+    assert len(fonts) == 2 and all(len(f) == 3 for f in fonts)
+    for font, _, dy in fonts:
+        h, bottom = hw._ink(font)
+        assert abs(h - hw.X_HEIGHT) <= 2 and abs(bottom + dy) <= 1
+    assert max(dy for _, _, dy in fonts) > 10                # the lifted face is pulled down

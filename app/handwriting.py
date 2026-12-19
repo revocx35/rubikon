@@ -130,11 +130,55 @@ def remove_font(cfg: dict | None = None, font_id: str | None = None) -> None:
                     Path(str(path) + ".sha256").unlink(missing_ok=True)
 
 
+_X_CHARS = "acemnorsuvwxz"   # lowercase without ascenders or descenders
+X_HEIGHT = 0.4 * FONT_PX     # every face is scaled to this x-height (Caveat's own at FONT_PX)
+_draw_text = ImageDraw.ImageDraw.text   # measuring must not go through a patched text()
+
+
+def _ink(font, chars: str = _X_CHARS) -> tuple[float, float] | None:
+    """Median ink height and ink bottom (px below the baseline) of the face's x-height letters."""
+    heights, bottoms = [], []
+    size = round(font.size * 3)
+    for char in chars:
+        mask = Image.new("L", (size, size))
+        _draw_text(ImageDraw.Draw(mask), (size // 3, size * 2 // 3), char, font=font, fill=255, anchor="ls")
+        box = mask.getbbox()
+        if box:
+            heights.append(box[3] - box[1])
+            bottoms.append(box[3] - size * 2 // 3)
+    if len(heights) < 3:
+        return None
+    heights.sort()
+    bottoms.sort()
+    return heights[len(heights) // 2], bottoms[len(bottoms) // 2]
+
+
+def _normalise(data: bytes, font):
+    """Scale a face to X_HEIGHT and return (font, dy) that puts its letters on the baseline.
+
+    Uploaded handwriting fonts are often drawn small and high in the em box (the owner's 'My Handwriting'
+    sits ~0.3 em above the baseline at half Caveat's size), so mixing faces letter by letter made the
+    letters jump up and down. A fixed target keeps the result independent of the order of the faces."""
+    ink = _ink(font)
+    if not ink:
+        return font, 0.0
+    scale = min(2.5, max(0.5, X_HEIGHT / ink[0]))
+    if abs(scale - 1) > 0.04:
+        font = ImageFont.truetype(io.BytesIO(data), max(8, round(FONT_PX * scale)))
+        ink = _ink(font) or ink
+    return font, -float(ink[1])
+
+
 def _fonts(cfg):
     with _font_lock:
-        fonts = [_load(p.read_bytes()) for p in _paths(cfg).values()]
-    if not fonts:
+        blobs = [p.read_bytes() for p in _paths(cfg).values()]
+    if not blobs:
         raise HandwritingError("Upload a handwriting font first.", "no_font")
+    fonts = []
+    for data in blobs:
+        font, cmap = _load(data)
+        font, dy = _normalise(data, font)
+        fonts.append((font, cmap, dy))
     return fonts
 
 
@@ -152,6 +196,7 @@ class Glyph:
     font: ImageFont.FreeTypeFont
     scale_x: float
     advance: float
+    dy: float = 0.0
 
 
 @dataclass
@@ -171,8 +216,9 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
             runs = []
             size = 0.0
             for char in word:
-                choices = [font for font, cmap in fonts if ord(char) in cmap]
-                font = rng.choice(choices) if choices else primary
+                choices = [(face[0], face[2] if len(face) > 2 else 0.0)
+                           for face in fonts if ord(char) in face[1]]
+                font, dy = rng.choice(choices) if choices else (primary, 0.0)
                 scale_x = rng.uniform(0.96, 1.04)
                 advance = max(0.0, font.getlength(char) * scale_x + rng.uniform(-0.55, 0.65))
                 if runs and size + advance > width:
@@ -180,7 +226,7 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
                         lines.append(line)
                     lines.append([Word(runs, size)])
                     line, used, runs, size = [], 0.0, [], 0.0
-                runs.append(Glyph(char, font, scale_x, advance))
+                runs.append(Glyph(char, font, scale_x, advance, dy))
                 size += advance
             if line and used + size > width:
                 lines.append(line)
@@ -238,7 +284,7 @@ def _write_page(page: Image.Image, lines: list[list[Word]], space: float, rng: r
             for glyph in word.runs:
                 mask, ox, oy = _glyph_mask(glyph, rng)
                 drift = baseline[min(round(x + glyph.advance / 2), PAGE[0] - 1)]
-                page.paste(ink, (round(x) - ox, y + FONT_PX + round(drift) - oy), mask)
+                page.paste(ink, (round(x) - ox, y + FONT_PX + round(drift + glyph.dy) - oy), mask)
                 x += glyph.advance
             x += space
         y += LINE_H

@@ -23,6 +23,7 @@ solver plus the General homework hand-in desk.
 6a. **Paper is a render, not a path.** `paper: true` on a submission draws the text with the uploaded
    handwriting font (`app/handwriting.py`) and stores the PDF; a supplied `pdf_base64` always wins. No font →
    `no_font`, never a silent typed fallback. Rendering is seeded by the homework id so it is reproducible.
+   Faces are normalised to one x-height and baseline before mixing (`_normalise`); never mix raw faces.
 6. **Homework is never finished without a PDF.** `ready` only means the review passed; a
    submission is a filled PDF (`submission_file`), text is the fallback. Upload and finish
    stay separate.
@@ -71,7 +72,7 @@ solver plus the General homework hand-in desk.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q     # 62 tests, no browser or network needed
+.venv/bin/python -m pytest tests -q     # 77 tests, no browser or network needed
 docker compose up -d --build            # build + run the real thing
 docker compose logs -f app              # supervisord output for all five processes
 ```

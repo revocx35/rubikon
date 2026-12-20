@@ -315,10 +315,23 @@ class Store:
         patch = {k: v for k, v in fields.items() if k in allowed}
         if not patch:
             return
+        if "submission_file" in patch:
+            # Revisions can overwrite the same path with a different PDF.
+            patch["draft_at"] = None
         patch["updated_at"] = time.time()
         cols = ", ".join(f"{k}=?" for k in patch)
         with self._lock, self._conn:
             self._conn.execute(f"UPDATE homework SET {cols} WHERE id=?", (*patch.values(), homework_id))
+
+    def confirm_draft(self, homework_id: str, updated_at: float) -> bool:
+        """Stamp only the snapshot sent to Classroom, even if a PDF path was reused."""
+        now = time.time()
+        with self._lock, self._conn:
+            result = self._conn.execute(
+                "UPDATE homework SET draft_at=?, updated_at=? WHERE id=? AND updated_at=?",
+                (now, now, homework_id, updated_at),
+            )
+            return result.rowcount == 1
 
     def homework_event(self, homework_id: str, message: str, level: str = "info") -> None:
         with self._lock, self._conn:

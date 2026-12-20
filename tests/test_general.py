@@ -672,3 +672,39 @@ def test_ca_is_fetched_once_and_pinned(tmp_path, monkeypatch):
     with pytest.raises(classroom.ClassroomError) as exc:
         classroom._verify(cfg)
     assert exc.value.code == "ca_changed"
+
+
+def test_draft_upload_blocks_overlap_and_repeated_clicks(store, fake_llm, monkeypatch):
+    hw = homework_mod.submit(store, title="Draft", pdf_bytes=make_pdf(1),
+                             course_id="c1", coursework_id="w1")
+    calls = []
+
+    def attach(cfg, course, work, filename, data):
+        calls.append(filename)
+        with pytest.raises(homework_mod.HomeworkError, match="already in progress"):
+            homework_mod.upload_draft(store, hw["id"])
+        return {"state": "draft"}
+
+    monkeypatch.setattr(classroom, "upload_draft", attach)
+    first = homework_mod.upload_draft(store, hw["id"])
+    assert homework_mod.upload_draft(store, hw["id"])["draft_at"] == first["draft_at"]
+    assert calls == ["Draft.pdf"]
+
+    revised = homework_mod.revise(store, hw["id"], pdf_bytes=make_pdf(2))
+    assert revised["draft_at"] is None
+    assert homework_mod.upload_draft(store, hw["id"])["draft_at"]
+    assert calls == ["Draft.pdf", "Draft - revision 1.pdf"]
+
+
+def test_draft_upload_does_not_stamp_concurrent_revision(store, fake_llm, monkeypatch):
+    hw = homework_mod.submit(store, title="Draft", pdf_bytes=make_pdf(1),
+                             course_id="c1", coursework_id="w1")
+
+    def attach(*args):
+        homework_mod.revise(store, hw["id"], pdf_bytes=make_pdf(2))
+        return {"state": "draft"}
+
+    monkeypatch.setattr(classroom, "upload_draft", attach)
+    with pytest.raises(homework_mod.HomeworkError, match="earlier PDF"):
+        homework_mod.upload_draft(store, hw["id"])
+    assert store.homework(hw["id"])["draft_at"] is None

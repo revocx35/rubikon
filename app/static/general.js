@@ -3,6 +3,9 @@ const $ = (id) => document.getElementById(id);
 
 const state = { timer: null, busy: false, open: new Set(), drafts: {}, focused: "" };
 
+const uploading = new Set();
+const draftErrors = new Map();
+
 function snapshotUi() {
   document.querySelectorAll("details[data-k]").forEach((d) => {
     if (d.open) state.open.add(d.getAttribute("data-k"));
@@ -131,8 +134,10 @@ function actions(hw) {
   if (hw.state === "revise" || hw.state === "submitted") {
     parts.push(`<button class="small" data-review="${esc(hw.homework_id)}">Review again</button>`);
   }
-  if (hw.has_pdf && hw.coursework_id && hw.state !== "cancelled") {
-    parts.push(`<button class="small" data-draft="${esc(hw.homework_id)}" title="Attach this PDF to Classroom's Your work as a draft — it is not turned in">${hw.draft_at ? "Draft uploaded" : "Upload draft"}</button>`);
+  if (hw.has_pdf && hw.course_id && hw.coursework_id && hw.state !== "cancelled") {
+    const pending = uploading.has(hw.homework_id);
+    const label = hw.draft_at ? "Draft uploaded" : pending ? "Uploading…" : "Upload draft";
+    parts.push(`<button class="small" ${pending || hw.draft_at ? "disabled" : ""} data-draft="${esc(hw.homework_id)}" title="Attach this PDF to Classroom's Your work as a draft — it is not turned in">${label}</button>`);
   }
   if (hw.state === "cancelled") {
     parts.push(`<button class="small primary" data-reopen="${esc(hw.homework_id)}">Put back in found</button>`);
@@ -175,7 +180,7 @@ function card(hw) {
       ${submission}
       ${changeBox(hw)}
       ${actions(hw)}
-      <div class="hw-meta" data-note></div>
+      <div class="hw-meta" data-note role="status">${hw.draft_at ? "" : esc(draftErrors.get(hw.homework_id))}</div>
     </div>
   </article>`;
 }
@@ -315,15 +320,19 @@ function bind() {
   document.querySelectorAll("[data-draft]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-draft");
+      if (uploading.has(id)) return;
+      uploading.add(id);
+      draftErrors.delete(id);
       btn.disabled = true;
-      note0(id, "Uploading to Classroom as a draft…");
+      btn.textContent = "Uploading…";
+      note(id, "Uploading to Classroom as a draft…");
       try {
         await api(`/api/homework/${id}/upload-draft`, { method: "POST" });
-        await refresh(true);
-        note0(id, "Draft is on Classroom — it is not turned in.");
       } catch (err) {
-        note0(id, err.message);
-        btn.disabled = false;
+        draftErrors.set(id, err.message);
+      } finally {
+        uploading.delete(id);
+        await refresh(true);
       }
     });
   });

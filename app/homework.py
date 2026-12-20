@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from typing import Any, Optional
 
@@ -480,11 +481,29 @@ def reopen(store, homework_id: str) -> dict:
     return _get(store, homework_id)
 
 
+_draft_lock = threading.Lock()
+_drafts_in_progress: set[str] = set()
+
+
 def upload_draft(store, homework_id: str) -> dict:
     """Put the stored PDF on Classroom's 'Your work' as a draft (never turned in)."""
+    with _draft_lock:
+        if homework_id in _drafts_in_progress:
+            raise HomeworkError("A draft upload is already in progress.", "bad_state")
+        _drafts_in_progress.add(homework_id)
+    try:
+        return _upload_draft(store, homework_id)
+    finally:
+        with _draft_lock:
+            _drafts_in_progress.remove(homework_id)
+
+
+def _upload_draft(store, homework_id: str) -> dict:
     homework = _get(store, homework_id)
     if homework["state"] == CANCELLED:
         raise HomeworkError("Cancelled homework cannot be uploaded.", "bad_state")
+    if homework.get("draft_at"):
+        return homework
     stored = homework.get("submission_file")
     if not stored:
         raise HomeworkError("There is no PDF to upload.", "upload_required")
@@ -498,6 +517,9 @@ def upload_draft(store, homework_id: str) -> dict:
         data = fh.read()
     title = (homework.get("title") or "homework").strip()[:60]
     filename = "".join(c if c.isalnum() or c in " ._-" else "-" for c in title).strip() or "homework"
+    if homework.get("revision"):
+        filename += f" - revision {homework['revision']}"
+    store.homework_event(homework_id, "Uploading PDF to Classroom as a draft.")
     try:
         result = classroom.upload_draft(store.config(), homework["course_id"],
                                         homework["coursework_id"], filename + ".pdf", data)
@@ -509,6 +531,9 @@ def upload_draft(store, homework_id: str) -> dict:
                              level="warn")
         raise HomeworkError("The file is attached, but Classroom does not show it as a draft.",
                             "not_draft")
-    store.update_homework(homework_id, draft_at=time.time())
+    if not store.confirm_draft(homework_id, homework["updated_at"]):
+        message = "The earlier PDF was attached. Check Classroom before uploading the new PDF."
+        store.homework_event(homework_id, message, level="warn")
+        raise HomeworkError(message, "bad_state")
     store.homework_event(homework_id, "Uploaded to Classroom as a draft — not turned in.", level="ok")
     return _get(store, homework_id)

@@ -93,6 +93,31 @@
     return null;
   }
 
+  // Edpuzzle can split prompts across paragraphs. A normalized API prompt
+  // then differs from textContent, which joins those paragraphs without spaces.
+  var choiceRow = '[data-test-id^="choice-"]:not([data-test-id="choice-content"])';
+
+  function visibleChoiceCard() {
+    var cards = root.document.querySelectorAll('[data-test-id="media-interaction-card"]');
+    for (var card of cards) {
+      if (!card.getClientRects().length || card.closest("#epai-root")) continue;
+      var prompt = Array.from(card.querySelectorAll('[data-test-id="rich-content-texts"]'))
+        .filter(function (el) { return !el.closest(choiceRow) && el.getClientRects().length; })
+        .map(function (el) { return el.innerText.trim(); }).join(" ").trim();
+      if (!prompt) continue;
+      var options = Array.from(card.querySelectorAll(choiceRow))
+        .filter(function (row) {
+          return row.getClientRects().length && row.querySelector('input[type="checkbox"],input[type="radio"]');
+        })
+        .map(function (row) { return { text: row.innerText.trim(), el: row }; });
+      if (options.length < 2 || options.some(function (o) { return !o.text; })) continue;
+      // Edpuzzle shuffles rows on reload. Include their order in the cache key.
+      return { text: prompt, options: options, el: card,
+               signature: "rows:" + JSON.stringify([prompt].concat(optionTexts({ options: options }))) };
+    }
+    return null;
+  }
+
   function pick(timeHint) {
     var questions = (S.quiz && S.quiz.questions) || [];
     var t = Number(timeHint);
@@ -126,6 +151,8 @@
         }
       }
     }
+    var visible = visibleChoiceCard();
+    if (visible) return visible;
     var fromDom = null;
     try {
       fromDom = EPAI.scrape.detect();
@@ -206,7 +233,7 @@
         if (!o.el) return false;
         // Read the same row that markOptions targets, even when the text
         // matcher returned a descendant next to the checkbox.
-        var row = o.el.closest('[data-test-id^="choice-"]') || o.el;
+        var row = o.el.closest(choiceRow) || o.el;
         return EPAI.scrape.isSelected(row);
       });
     }
@@ -404,7 +431,7 @@
       // way, and mark the radio itself: the row's own click does nothing.
       var row = o.el;
       if (o.el.closest) {
-        var found = o.el.closest('[data-test-id^="choice-"]');
+        var found = o.el.closest(choiceRow);
         if (found) row = found;
       }
       o.el = row;

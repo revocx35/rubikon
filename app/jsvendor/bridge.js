@@ -194,6 +194,9 @@
         return !el.closest("#epai-root") && el.getClientRects().length;
       });
     var summary = lessonSummary(body);
+    var responses = body.match(/correct responses\s*(\d+)\s*\/\s*(\d+)/i);
+    var results = /video completed\s*100\s*%/i.test(body) &&
+      /attempts\s*[1-9]\d*/i.test(body) && /\bgrade\b/i.test(body);
     var score = summary && body.match(/(\d+)\s+correct(?:,?\s+(\d+)\s+incorrect)?/i);
     var d = note || summary ? null : pick(timeHint);
     S.draft = d;
@@ -268,9 +271,12 @@
     } catch (e) { /* ignore */ }
 
     return {
-      completed: /(?:^|\n)\s*(?:assignment submitted|you.ve submitted (?:this|the) assignment|turned in|submitted)[.!]?\s*(?:\n|$)/i.test(body),
+      results: results,
+      completed: results || /(?:^|\n)\s*(?:assignment submitted|you.ve submitted (?:this|the) assignment|turned in|submitted)[.!]?\s*(?:\n|$)/i.test(body),
       summary: summary,
-      score: score ? { correct: Number(score[1]), wrong: Number(score[2] || 0) } : null,
+      score: results && responses ?
+        { correct: Number(responses[1]), wrong: Number(responses[2]) - Number(responses[1]) } :
+        score ? { correct: Number(score[1]), wrong: Number(score[2] || 0) } : null,
       note: note ? body.split(/(?:^|\n)\s*Note\s*\n/i).pop().slice(0, 160) || true : false,
       already_answered: !!scored || alreadyAnswered || locked,
       url: String(root.location && root.location.href || ""),

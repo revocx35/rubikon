@@ -597,3 +597,17 @@ def test_summary_submits_once_and_verifies_completion(fast_clock, confirmed):
         with pytest.raises(JobError, match="verify submission"):
             solver.run("https://edpuzzle.com/assignments/x/watch")
     assert page.clicks == [("submit",)]
+
+
+@pytest.mark.parametrize("already_done", [False, True])
+def test_live_results_sidebar_supplies_verified_score(fast_clock, already_done):
+    class GradedPage(FakePage):
+        def poll(self, time_hint=None):
+            if self.clicks or already_done:
+                return {"results": True, "score": {"correct": 7, "wrong": 1}}
+            return {"summary": True, "submit": {"enabled": True}}
+
+    page = GradedPage()
+    result = Solver(page, FakeLLM()).run("https://edpuzzle.com/assignments/x/watch")
+    assert result["correct"] == 7 and result["answered"] == 8
+    assert page.clicks == ([] if already_done else [("submit",)])

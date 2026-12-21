@@ -192,7 +192,7 @@ class Solver:
                 last_progress = now
                 furthest = position
 
-            if poll.get("summary"):
+            if poll.get("summary") or poll.get("results"):
                 return self._submit_summary(poll, deadline)
 
             if self.pending_advance:
@@ -250,9 +250,6 @@ class Solver:
                     if time.time() - last_play > 15:
                         self._start_playback()
                         last_play = time.time()
-                elif video is None and self._saw_end:
-                    # Edpuzzle put us back on the overview: the film is over.
-                    return self._success("videoended", "")
                 elif video is None:
                     # Back on the overview. If Edpuzzle reports the assignment as
                     # watched, there is nothing left to play.
@@ -278,15 +275,14 @@ class Solver:
             self.check_stop()
             if self.page.login_wall():
                 raise JobError("Sign in again to finish the assignment.", "login_required")
-            if clicked and poll.get("completed") and not poll.get("submit"):
+            score = poll.get("score")
+            if score:
+                self.totals.correct = score["correct"]
+                self.totals.wrong = score["wrong"]
+                self.totals.answered = self.totals.correct + self.totals.wrong
+            if poll.get("results") or (clicked and poll.get("completed") and not poll.get("submit")):
                 return self._success("assignmentsubmitted", "Submit")
             if poll.get("summary"):
-                score = poll.get("score")
-                if score:
-                    self.totals.correct = score["correct"]
-                    self.totals.wrong = score["wrong"]
-                    self.totals.answered = max(self.totals.answered,
-                                               self.totals.correct + self.totals.wrong)
                 submit = poll.get("submit") or {}
                 if not clicked and submit.get("enabled"):
                     result = self._click_action("submit")
@@ -425,6 +421,8 @@ class Solver:
         if reason == "assignmentsubmitted":
             message = f"Assignment submitted ({self.totals.answered} question(s), " \
                       f"{self.totals.correct} marked correct)."
+        elif reason == "assignmentcomplete":
+            message = "Edpuzzle reports 100% progress on the assignment."
         else:
             message = f"Video ended and Edpuzzle shows no Finish button. " \
                       f"{self.totals.answered} question(s) answered."

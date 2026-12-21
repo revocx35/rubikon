@@ -121,30 +121,15 @@ class Solver:
         l = self.limits
         deadline = time.time() + l.max_seconds
 
-        self.event("Opening the assignment in Firefox.", "info")
-        self.page.navigate(url)
-        self.page.wait_for_document(timeout=60)
-        self.page.ensure_bridge()
+        if not self._open_assignment(url, fetch_quiz):
+            self.check_stop()
+            self.event("Edpuzzle rejected the session (HTTP 401) and no player appeared. "
+                       "Reopening the assignment once.", "warn")
+            if not self._open_assignment(url, fetch_quiz):
+                raise JobError(
+                    "Edpuzzle rejected the session twice (HTTP 401). Open the Edpuzzle login "
+                    "in Jobs, sign in through the live view, then re-run the job.", "login_required")
 
-        if self.page.login_wall():
-            raise JobError(
-                "Edpuzzle is asking for a sign-in. Open the live view, sign in with the "
-                "Google account once, then re-run the job.", "login_required")
-
-        self.video_title = self.page.title() or ""
-        if fetch_quiz:
-            quiz, quiz_error = fetch_quiz(self.page)
-            if quiz and quiz.get("questions"):
-                self.total_questions = len(quiz["questions"])
-                self.page.configure_quiz(quiz)
-                if quiz.get("title"):
-                    self.video_title = quiz["title"]
-                self.event(f"Loaded {self.total_questions} question(s) from Edpuzzle.", "info")
-            elif quiz_error:
-                self.event(f"Question list unavailable ({quiz_error}); reading it from the page.",
-                           "warn")
-
-        self._ensure_player()
         self._start_playback()
         started = time.time()
         last_play = started
@@ -249,6 +234,38 @@ class Solver:
             time.sleep(l.tick)
 
     # ----------------------------------------------------------------- helpers
+    def _open_assignment(self, url: str, fetch_quiz) -> bool:
+        self.event("Opening the assignment in Firefox.", "info")
+        self.page.navigate(url)
+        self.page.wait_for_document(timeout=60)
+        self.page.ensure_bridge()
+
+        if self.page.login_wall():
+            raise JobError(
+                "Edpuzzle is asking for a sign-in. Open the live view, sign in with the "
+                "Google account once, then re-run the job.", "login_required")
+
+        self.video_title = self.page.title() or ""
+        quiz_error = None
+        if fetch_quiz:
+            quiz, quiz_error = fetch_quiz(self.page)
+            if quiz and quiz.get("questions"):
+                self.total_questions = len(quiz["questions"])
+                self.page.configure_quiz(quiz)
+                if quiz.get("title"):
+                    self.video_title = quiz["title"]
+                self.event(f"Loaded {self.total_questions} question(s) from Edpuzzle.", "info")
+            elif quiz_error:
+                self.event(f"Question list unavailable ({quiz_error}); reading it from the page.",
+                           "warn")
+
+        if self._ensure_player() or "HTTP 401 " not in (quiz_error or ""):
+            return True
+        # A rejected API request need not block a usable page.
+        poll = self.page.poll(None) or {}
+        return bool((poll.get("question") or {}).get("el")
+                    or (self.page.page_state().get("percent") or 0) >= 100)
+
     def _ensure_player(self, timeout: int = 20) -> bool:
         """Edpuzzle shows an assignment overview first; the player is behind Resume."""
         if self.page.video_state():
@@ -260,6 +277,10 @@ class Solver:
             self.event(f"No player control yet ({result.get('reason', 'unknown')}).", "warn")
         deadline = time.time() + timeout
         while time.time() < deadline:
+            self.check_stop()
+            if self.page.login_wall():
+                raise JobError("Edpuzzle requires sign-in. Sign in through the live view, "
+                               "then re-run the job.", "login_required")
             if self.page.video_state():
                 self.event("Player is up.", "info")
                 return True

@@ -388,3 +388,51 @@ def test_solver_does_not_revisit_a_skipped_question():
         solver.run("https://edpuzzle.com/assignments/x/watch")
     assert err.value.code == "timeout"
     assert llm.calls == 0
+
+
+@pytest.mark.parametrize("player_on", [1, 2, None])
+def test_solver_handles_missing_auth_token(monkeypatch, player_on):
+    class SessionPage(FakePage):
+        opens = 0
+
+        def navigate(self, url):
+            super().navigate(url)
+            self.opens += 1
+
+        def video_state(self):
+            return super().video_state() if self.opens == player_on else None
+
+        def poll(self, time_hint=None):
+            return super().poll(time_hint) if self.video_state() else {"question": None}
+
+    class Clock:
+        elapsed = 0.0
+
+        def time(self):
+            return 1000.0 + self.elapsed
+
+        def sleep(self, seconds):
+            self.elapsed += seconds
+
+    clock = Clock()
+    monkeypatch.setattr("app.solver.time", clock)
+
+    def fetch(page):
+        if page.opens == 2 and player_on == 2:
+            return {"questions": [{"text": "What is work?"}]}, None
+        return {}, 'Error: HTTP 401 /api/v3/assignments/x {"errorCode":"missing-auth-token"}'
+
+    page = SessionPage()
+    llm = FakeLLM()
+    solver = Solver(page, llm)
+    url = "https://edpuzzle.com/assignments/x/watch"
+    if player_on:
+        assert solver.run(url, fetch)["state"] == "succeeded"
+        assert page.opens == player_on
+    else:
+        with pytest.raises(JobError, match="HTTP 401") as exc:
+            solver.run(url, fetch)
+        assert exc.value.code == "login_required"
+        assert page.opens == 2
+        assert llm.calls == page.plays == 0
+        assert clock.elapsed < 60

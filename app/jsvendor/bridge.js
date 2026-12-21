@@ -176,6 +176,11 @@
     } catch (e) { /* ignore */ }
   }
 
+  function lessonSummary(text) {
+    return /another lesson down/i.test(text) &&
+      /answers summary|retry lesson|want another chance/i.test(text);
+  }
+
   S.poll = function (timeHint) {
     hideExtensionUi();
     var body = String(root.document.body && root.document.body.innerText || "");
@@ -188,7 +193,9 @@
       )).some(function (el) {
         return !el.closest("#epai-root") && el.getClientRects().length;
       });
-    var d = note ? null : pick(timeHint);
+    var summary = lessonSummary(body);
+    var score = summary && body.match(/(\d+)\s+correct(?:,?\s+(\d+)\s+incorrect)?/i);
+    var d = note || summary ? null : pick(timeHint);
     S.draft = d;
     var selected = [];
     if (d && d.options) {
@@ -261,6 +268,9 @@
     } catch (e) { /* ignore */ }
 
     return {
+      completed: /(?:^|\n)\s*(?:assignment submitted|you.ve submitted (?:this|the) assignment|turned in|submitted)[.!]?\s*(?:\n|$)/i.test(body),
+      summary: summary,
+      score: score ? { correct: Number(score[1]), wrong: Number(score[2] || 0) } : null,
       note: note ? body.split(/(?:^|\n)\s*Note\s*\n/i).pop().slice(0, 160) || true : false,
       already_answered: !!scored || alreadyAnswered || locked,
       url: String(root.location && root.location.href || ""),
@@ -411,6 +421,7 @@
       percent: m ? Number(m[1]) : null,
       resume: !hasVideo && /\bResume\b/i.test(text),
       onOverview: !hasVideo,
+      summary: lessonSummary(text),
     };
   };
 

@@ -573,3 +573,27 @@ def test_multi_choice_retries_each_option_before_submit(fast_clock):
     assert page.clicks[:5] == [
         ("option", 0, 1), ("option", 0, 2),
         ("option", 1, 1), ("option", 1, 2), ("submit",)]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_summary_submits_once_and_verifies_completion(fast_clock, confirmed):
+    class SummaryPage(FakePage):
+        def poll(self, time_hint=None):
+            if self.clicks and confirmed:
+                return {"summary": False}
+            return {"summary": True, "score": {"correct": 7, "wrong": 1},
+                    "submit": {"label": "Submit", "enabled": True}}
+
+        def page_state(self):
+            return {"percent": 100 if confirmed else 90}
+
+    page = SummaryPage()
+    solver = Solver(page, FakeLLM())
+    if confirmed:
+        result = solver.run("https://edpuzzle.com/assignments/x/watch")
+        assert result["answered"] == 8
+        assert result["correct"] == 7
+    else:
+        with pytest.raises(JobError, match="verify submission"):
+            solver.run("https://edpuzzle.com/assignments/x/watch")
+    assert page.clicks == [("submit",)]

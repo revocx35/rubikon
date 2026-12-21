@@ -192,6 +192,9 @@ class Solver:
                 last_progress = now
                 furthest = position
 
+            if poll.get("summary"):
+                return self._submit_summary(poll, deadline)
+
             if self.pending_advance:
                 if self._check_advance(poll, now):
                     time.sleep(l.tick)
@@ -267,6 +270,39 @@ class Solver:
             time.sleep(l.tick)
 
     # ----------------------------------------------------------------- helpers
+    def _submit_summary(self, poll: dict, deadline: float) -> dict:
+        """The end-of-lesson summary uses the ordinary Submit label."""
+        clicked = False
+        until = min(deadline, time.time() + 20)
+        while time.time() < until:
+            self.check_stop()
+            if self.page.login_wall():
+                raise JobError("Sign in again to finish the assignment.", "login_required")
+            if clicked and poll.get("completed") and not poll.get("submit"):
+                return self._success("assignmentsubmitted", "Submit")
+            if poll.get("summary"):
+                score = poll.get("score")
+                if score:
+                    self.totals.correct = score["correct"]
+                    self.totals.wrong = score["wrong"]
+                    self.totals.answered = max(self.totals.answered,
+                                               self.totals.correct + self.totals.wrong)
+                submit = poll.get("submit") or {}
+                if not clicked and submit.get("enabled"):
+                    result = self._click_action("submit")
+                    if not result.get("ok"):
+                        raise JobError("Could not press Submit on the lesson summary.", "click_failed")
+                    clicked = True
+                    self.totals.submitted += 1
+                    self.event("Pressed Submit on the lesson summary. Checking completion.")
+            elif clicked and poll and not poll.get("question"):
+                state = self.page.page_state()
+                if (state.get("percent") or 0) >= 100:
+                    return self._success("assignmentsubmitted", "Submit")
+            time.sleep(self.limits.tick)
+            poll = self.page.poll(None) or {}
+        raise JobError("Could not verify submission on the lesson summary.", "finish_stuck")
+
     def _open_assignment(self, url: str, fetch_quiz) -> bool:
         self.event("Opening the assignment in Firefox.", "info")
         self.page.navigate(url)
@@ -319,7 +355,7 @@ class Solver:
                 return True
             if not result.get("ok"):
                 state = self.page.page_state()
-                if (state.get("percent") or 0) >= 100:
+                if state.get("summary") or (state.get("percent") or 0) >= 100:
                     return False
                 if state.get("resume"):
                     result = self.page.call("enterPlayer", default={}) or {}

@@ -611,3 +611,27 @@ def test_live_results_sidebar_supplies_verified_score(fast_clock, already_done):
     result = Solver(page, FakeLLM()).run("https://edpuzzle.com/assignments/x/watch")
     assert result["correct"] == 7 and result["answered"] == 8
     assert page.clicks == ([] if already_done else [("submit",)])
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_malformed_model_reply_has_bounded_recovery(fast_clock, recovers):
+    class Truncated(FakeLLM):
+        def complete(self, system, user):
+            self.calls += 1
+            if self.calls == 1:
+                return '{"answer_indices":[0,1],"answer_text":"broken'
+            if recovers and self.calls == 3:
+                return '{"answer_indices":[1]}'
+            return '{"answer_indices":[999]}'
+
+    page = FakePage()
+    llm = Truncated()
+    solver = Solver(page, llm)
+    if recovers:
+        solver.run("https://edpuzzle.com/assignments/x/watch")
+        assert page.clicks[:2] == [("option", 1), ("submit",)]
+    else:
+        with pytest.raises(JobError, match="3 attempts"):
+            solver.run("https://edpuzzle.com/assignments/x/watch")
+        assert not page.clicks
+    assert llm.calls == 3

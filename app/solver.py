@@ -96,7 +96,6 @@ class Solver:
         self._missing_card_logged = False
         self._missing_card_at = 0.0
         self._play_warned = False
-        self._saw_end = False
         self._dumped = False
 
     # ------------------------------------------------------------------ events
@@ -147,7 +146,6 @@ class Solver:
                 raise
             self.event(f"{exc} Reopening once from saved progress.", "warn")
             self.current = None
-            self._saw_end = False
             if not self._open_assignment(url, fetch_quiz):
                 raise JobError("Edpuzzle requires sign-in. Open the live view.", "login_required")
             self._start_playback()
@@ -232,7 +230,6 @@ class Solver:
                 elif self._video_done(video):
                     # Playing an ended video restarts it from zero, which is how
                     # the run used to rewatch the assignment forever.
-                    self._saw_end = True
                     if now - last_progress > min(l.finish_grace, 15.0):
                         return self._success("videoended", "")
 
@@ -584,30 +581,35 @@ class Solver:
             raise JobError("No model key configured. Open Settings, add the key, try again.",
                            "not_configured")
         system, user = answers.build_prompt(self.video_title, st.text, st.options)
-        self.totals.asked += 1
-        self.event("Asking the model…", "info")
-        try:
-            raw = self.llm.complete(system, user)
-        except LlmError as exc:
-            raise JobError(f"Model call failed: {exc}", exc.code) from exc
-        parsed = answers.parse_json_loose(raw)
-        if parsed is None:
-            raise JobError(f"The model did not return JSON: {raw[:160]}", "bad_response")
-        answer = answers.coerce_answer(parsed, st.options)
-        if not answer["indices"] and not answer["text"]:
-            raise JobError("The model returned an empty answer.", "bad_response")
-        if not answer["indices"] and st.options and answer.get("text"):
-            best, best_score = -1, 0.0
-            for i, opt in enumerate(st.options):
-                score = answers.similarity(answer["text"], opt)
-                if score > best_score:
-                    best, best_score = i, score
-            if best >= 0 and best_score >= 0.3:
-                answer["indices"] = [best]
-                self.event(
-                    f"Model paraphrased the answer; closest option is "
-                    f"“{answers.clean_choice(st.options[best])[:60]}” "
-                    f"({round(best_score * 100)}% similar).", "warn")
+        for attempt in range(3):
+            self.check_stop()
+            self.totals.asked += 1
+            if attempt:
+                self.event("Model reply unusable. Requesting a shorter answer "
+                           f"(attempt {attempt + 1}/3).", "warn")
+            else:
+                self.event("Asking the model…", "info")
+            prompt = user
+            if attempt:
+                field = "answer_indices" if st.options else "answer_text"
+                prompt += f"\nReturn only a valid JSON object with the {field} field."
+            try:
+                raw = self.llm.complete(system, prompt)
+            except LlmError as exc:
+                if exc.code in {"bad_response", "network"} and attempt < 2:
+                    time.sleep(1 + attempt)
+                    continue
+                raise JobError(f"Model call failed: {exc}", exc.code) from exc
+            except json.JSONDecodeError:
+                continue
+            parsed = answers.parse_json_loose(raw)
+            if not parsed:
+                continue
+            answer = answers.coerce_answer(parsed, st.options)
+            if (st.options and answer["indices"]) or (not st.options and answer["text"]):
+                break
+        else:
+            raise JobError("The model gave no usable answer after 3 attempts.", "bad_response")
         st.answer = answer
         st.chosen = list(answer["indices"])
         self.cache[st.signature] = answer

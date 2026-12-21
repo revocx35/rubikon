@@ -16,8 +16,7 @@ SYSTEM_PROMPT = (
     "You receive one question from an educational video, its answer options (if any), "
     "the video title and the moment it was asked. Choose the answer that is correct. "
     "If the question is a comprehension question about the video and you cannot see the "
-    "video, use the question wording and general knowledge, and say so in the explanation "
-    "rather than inventing a scene. "
+    "video, use the question wording and general knowledge. Do not invent a scene. "
     "Reply with JSON only. No markdown fences, no commentary outside the JSON object."
 )
 
@@ -232,10 +231,10 @@ def build_prompt(title: str, question: str, options: list[str], at: Any = None) 
             lines.append(f"{i}) {clean_choice(opt)}")
         lines.append("")
         lines.append("Reply with JSON only:")
-        lines.append('{"answer_indices":[0],"answer_text":"exact text of the chosen option",'
-                     '"explanation":"1-2 sentences","confidence":0.0}')
-        lines.append("answer_indices are zero-based indexes into OPTIONS. Use one index unless the "
-                     "question clearly allows several. confidence is between 0 and 1.")
+        lines.append('{"answer_indices":[0],"confidence":0.0}')
+        lines.append("Use zero-based indexes into OPTIONS. Include every correct index when "
+                     "multiple answers are requested. Otherwise use exactly one index. "
+                     "Confidence is between 0 and 1. Omit option text and explanations.")
     else:
         lines.append("")
         lines.append("This is a free-response question. Write a concise answer (1-3 sentences) a "

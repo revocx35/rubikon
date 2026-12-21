@@ -193,7 +193,11 @@
     var selected = [];
     if (d && d.options) {
       selected = d.options.map(function (o) {
-        return o.el ? EPAI.scrape.isSelected(o.el) : false;
+        if (!o.el) return false;
+        // Read the same row that markOptions targets, even when the text
+        // matcher returned a descendant next to the checkbox.
+        var row = o.el.closest('[data-test-id^="choice-"]') || o.el;
+        return EPAI.scrape.isSelected(row);
       });
     }
     var submit = null;
@@ -222,6 +226,10 @@
     }
     // A replayed question is read-only: Edpuzzle renders the old feedback and
     // disables the inputs, so nothing can be selected any more.
+    // Grouped feedback replays the choices with a score and navigation
+    // controls, sometimes without disabled inputs or a feedback element.
+    var scored = !submit && advance && advance.enabled &&
+      /(?:multiple.choice|open.ended)\s+question\s*\d{1,3}\s*\/\s*100\b/i.test(body);
     var alreadyAnswered = false;
     var locked = false;
     try {
@@ -229,12 +237,14 @@
       var fbNode = doc.querySelector('[data-test-id="feedback-content"]');
       // An empty feedback node is a leftover from the previous card, not a verdict.
       alreadyAnswered = !!(fbNode && String(fbNode.textContent || "").trim().length > 0);
-      var inputs = doc.querySelectorAll('input[type="radio"][name="single-choice"],' +
-        'input[type="checkbox"][name*="choice"]');
-      if (inputs.length) {
+      var inputs = Array.from(doc.querySelectorAll('input[type="radio"],input[type="checkbox"]'))
+        .filter(function (el) {
+          return !el.closest("#epai-root") && el.parentElement.getClientRects().length;
+        });
+      if (inputs.length && advance && !submit) {
         locked = true;
         for (var k = 0; k < inputs.length; k += 1) {
-          if (!inputs[k].disabled && !inputs[k].getAttribute("aria-disabled")) {
+          if (!inputs[k].disabled && inputs[k].getAttribute("aria-disabled") !== "true") {
             locked = false;
             break;
           }
@@ -252,7 +262,7 @@
 
     return {
       note: note ? body.split(/(?:^|\n)\s*Note\s*\n/i).pop().slice(0, 160) || true : false,
-      already_answered: alreadyAnswered || locked,
+      already_answered: !!scored || alreadyAnswered || locked,
       url: String(root.location && root.location.href || ""),
       title: String(root.document.title || ""),
       question: brief(d),

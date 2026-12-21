@@ -506,3 +506,70 @@ def test_next_question_without_submit_requires_selection(fast_clock):
     result = Solver(page, FakeLLM()).run("https://edpuzzle.com/assignments/x/watch")
     assert page.clicks == [("option", 0), ("advance",), ("finish",)]
     assert result["answered"] == 1
+
+
+def test_grouped_review_does_not_resubmit_or_double_count(fast_clock):
+    class GroupReview(FakePage):
+        index = 0
+
+        def poll(self, time_hint=None):
+            data = super().poll(time_hint)
+            if self.index < 4:
+                data["question"]["signature"] = f"q{self.index % 2}"
+                if self.index != 1:
+                    data["submit"] = None
+                    data["advance"] = {"enabled": True,
+                                       "label": "Continue" if self.index == 3 else "Next question"}
+                data["already_answered"] = self.index >= 2
+            return data
+
+        def call(self, method, *args, default=None):
+            if method == "click" and args[0] in ("submit", "advance") and self.index < 3:
+                self.clicks.append(args)
+                self.index += 1
+                self.selected = [self.index >= 2, False]
+                return {"ok": True}
+            if method == "click" and args == ("advance",):
+                self.index += 1
+            return super().call(method, *args, default=default)
+
+    page = GroupReview()
+    llm = FakeLLM()
+    result = Solver(page, llm).run("https://edpuzzle.com/assignments/x/watch")
+    assert result["answered"] == llm.calls == 2
+    assert page.clicks.count(("submit",)) == 1
+    assert page.clicks.count(("advance",)) == 3
+
+
+def test_solver_handles_late_resume_button(fast_clock):
+    class LateResume(OverviewPage):
+        def page_state(self):
+            return {"resume": True, "percent": 90}
+
+        def call(self, method, *args, default=None):
+            if method == "enterPlayer" and not self.entered:
+                self.entered += 1
+                return {"ok": False}
+            return super().call(method, *args, default=default)
+
+    page = LateResume()
+    assert Solver(page, FakeLLM()).run("https://edpuzzle.com/assignments/x/watch")["answered"] == 1
+    assert page.entered == 2
+
+
+def test_multi_choice_retries_each_option_before_submit(fast_clock):
+    class CheckboxPage(FakePage):
+        def native_click_option(self, index, attempt=1):
+            self.clicks.append(("option", index, attempt))
+            self.selected[index] = attempt == 2
+            return True
+
+    class Both(FakeLLM):
+        def complete(self, system, user):
+            return '{"answer_indices":[0,1]}'
+
+    page = CheckboxPage()
+    Solver(page, Both()).run("https://edpuzzle.com/assignments/x/watch")
+    assert page.clicks[:5] == [
+        ("option", 0, 1), ("option", 0, 2),
+        ("option", 1, 1), ("option", 1, 2), ("submit",)]

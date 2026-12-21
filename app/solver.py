@@ -61,7 +61,7 @@ class QuestionState:
     declined: list[int] = field(default_factory=list)
     answer: dict = field(default_factory=dict)
     phase: str = "answer"  # answer | submit | wait
-    select_tries: int = 0
+    select_tries: dict[int, int] = field(default_factory=dict)
     submit_waits: int = 0
     retries: int = 0
     submitted_at: float = 0.0
@@ -92,7 +92,7 @@ class Solver:
         self.total_questions = 0
         self.video_title = ""
         self.debug_path = debug_path
-        self.skipped: set[str] = set()
+        self.counted: set[str] = set()
         self._missing_card_logged = False
         self._missing_card_at = 0.0
         self._play_warned = False
@@ -147,7 +147,6 @@ class Solver:
                 raise
             self.event(f"{exc} Reopening once from saved progress.", "warn")
             self.current = None
-            self.skipped.clear()
             self._saw_end = False
             if not self._open_assignment(url, fetch_quiz):
                 raise JobError("Edpuzzle requires sign-in. Open the live view.", "login_required")
@@ -318,6 +317,14 @@ class Solver:
             if self.page.video_state():
                 self.event("Player is up.", "info")
                 return True
+            if not result.get("ok"):
+                state = self.page.page_state()
+                if (state.get("percent") or 0) >= 100:
+                    return False
+                if state.get("resume"):
+                    result = self.page.call("enterPlayer", default={}) or {}
+                    if result.get("ok"):
+                        self.event("Opened the player after Resume appeared.")
             time.sleep(1)
         return False
 
@@ -429,10 +436,9 @@ class Solver:
 
         if not self.current or self.current.signature != signature:
             self.current = QuestionState(signature=signature, text=text, options=options)
-            if poll.get("already_answered") or signature in self.skipped:
+            if poll.get("already_answered"):
                 # Edpuzzle is replaying a question that was answered before: the
                 # inputs are disabled, so clicking can never select anything.
-                self.skipped.add(signature)
                 self._advance(poll, now, "replay")
                 return True
             if not self._dumped:
@@ -451,6 +457,10 @@ class Solver:
             return True
 
         st = self.current
+        if (st.phase in ("answer", "submit") and poll.get("already_answered")
+                and (poll.get("advance") or {}).get("enabled") and not poll.get("submit")):
+            self._advance(poll, now, "replay")
+            return True
         if st.phase == "answer":
             return self._step_answer(st, poll, now)
         if st.phase == "submit":
@@ -482,10 +492,15 @@ class Solver:
         key, kind, at, tries = self.pending_advance
         if self._card_key(poll) != key:
             self.pending_advance = None
+            signature = self.current.signature if self.current else None
             self.current = None
             if kind == "note":
                 self.event("Continued past the note.", "ok")
+            elif signature and signature in self.counted:
+                self.event("Continued past the reviewed answer.")
             else:
+                if signature:
+                    self.counted.add(signature)
                 self.totals.answered += 1
                 self.event(f"Moved on ({self.totals.answered} answered"
                            + (f"/{self.total_questions}" if self.total_questions else "")
@@ -578,8 +593,9 @@ class Solver:
             # question; give the player a moment to actually stop first.
             pause_deadline = time.time() + 20
             while time.time() < pause_deadline:
-                now_poll = self.page.poll(None)
-                video = now_poll.get("video") or {}
+                self.check_stop()
+                now_poll = self.page.poll(None) or {}
+                video = self.page.video_state() or now_poll.get("video") or {}
                 if video.get("paused") or now_poll.get("already_answered"):
                     break
                 time.sleep(0.5)
@@ -605,16 +621,14 @@ class Solver:
 
         selected = poll.get("selected") or []
         pending = [i for i in st.chosen
-                   if i < len(selected) and not selected[i] and i < len(st.options)]
+                   if i >= len(selected) or not selected[i]]
         if not pending:
             st.phase = "submit"
             return False
 
-        if st.select_tries >= l.select_tries:
-            submit = poll.get("submit") or {}
-            if submit.get("enabled"):
-                st.phase = "submit"
-                return False
+        index = pending[0]
+        attempt = st.select_tries.get(index, 0) + 1
+        if attempt > l.select_tries:
             detail = ""
             try:
                 detail = json.dumps(self.page.dump_card())[:900]
@@ -625,9 +639,9 @@ class Solver:
 
         if now - st.last_action < 0.4:
             return False
-        st.select_tries += 1
+        st.select_tries[index] = attempt
         st.last_action = now
-        if not self._click_option(pending[0], st.select_tries):
+        if not self._click_option(index, attempt):
             raise JobError("Could not click the option.", "click_failed")
         self.event(f"Selected “{answers.clean_choice(st.options[pending[0]])[:70]}”.", "info")
         return True
@@ -690,7 +704,7 @@ class Solver:
                     remaining = [i for i in range(len(st.options)) if i not in st.declined]
                     st.chosen = remaining[:1]
                     st.phase = "answer"
-                    st.select_tries = 0
+                    st.select_tries.clear()
                     st.submit_waits = 0
                     st.answer = dict(st.answer)
                     self.event("Retrying with a different option.", "info")

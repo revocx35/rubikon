@@ -131,6 +131,33 @@ class Solver:
                     "in Jobs, sign in through the live view, then re-run the job.", "login_required")
 
         self._start_playback()
+        return self._watch(url, fetch_quiz, deadline)
+
+    def _watch(self, url, fetch_quiz, deadline):
+        # A stale player or card can survive bridge reinjection. Reopen once
+        # using Edpuzzle's own saved position and the original job deadline.
+        try:
+            return self._play_loop(deadline)
+        except JobError as exc:
+            if exc.code not in {"stuck", "advance_stuck", "submit_missing", "submit_disabled",
+                                "no_advance", "click_failed", "select_failed", "no_input"}:
+                raise
+            self.check_stop()
+            if time.time() >= deadline:
+                raise
+            self.event(f"{exc} Reopening once from saved progress.", "warn")
+            self.current = None
+            self.skipped.clear()
+            self._saw_end = False
+            if not self._open_assignment(url, fetch_quiz):
+                raise JobError("Edpuzzle requires sign-in. Open the live view.", "login_required")
+            self._start_playback()
+            return self._play_loop(deadline)
+
+    def _play_loop(self, deadline: float) -> dict:
+        l = self.limits
+        self.pending_advance = None
+        furthest = -1
         started = time.time()
         last_play = started
         last_progress = started
@@ -148,6 +175,8 @@ class Solver:
             video = self.page.video_state()
             poll = self.page.poll(video.get("t") if isinstance(video, dict) else None)
             if not poll:
+                if now - last_progress > 90:
+                    raise JobError("Lost contact with the assignment.", "stuck")
                 # Page navigated (or lost the bridge): re-inject and look again.
                 self.page.ensure_bridge()
                 time.sleep(l.tick)
@@ -159,7 +188,24 @@ class Solver:
                     "Open the live view, sign in, then re-run the job.", "login_required")
 
             question = poll.get("question")
-            if question and question.get("text"):
+            position = (video or {}).get("t") or 0
+            if position > furthest + 1 and not self._video_done(video):
+                last_progress = now
+                furthest = position
+
+            if self.pending_advance:
+                if self._check_advance(poll, now):
+                    time.sleep(l.tick)
+                    continue
+                last_progress = now
+
+            if poll.get("note"):
+                self.current = None
+                if (poll.get("advance") or {}).get("enabled") and not poll.get("submit"):
+                    self._advance(poll, now, "note")
+                elif now - last_progress > 20:
+                    raise JobError("No enabled Continue button on the note.", "advance_stuck")
+            elif question and question.get("text"):
                 if self._handle_question(question, poll, now):
                     last_progress = time.time()
             else:
@@ -167,16 +213,12 @@ class Solver:
                 finished = poll.get("finish")
                 if finished and not finish_clicked_at and self._can_finish(video):
                     result = self._click_action("finish")
+                    if not result.get("ok"):
+                        raise JobError("Finish could not be pressed.", "click_failed")
                     finish_clicked_at = time.time()
                     finish_label = str(result.get("label") or "Finish")
-                    if result.get("ok"):
-                        self.event(f"Pressed “{finish_label}” — waiting for the results screen.",
-                                   "ok")
-                        self.totals.submitted += 1
-                    else:
-                        self.event(
-                            f"Could not press “{finish_label}” ({result.get('reason', 'unknown')}).",
-                            "warn")
+                    self.event(f"Pressed “{finish_label}” — waiting for the results screen.", "ok")
+                    self.totals.submitted += 1
                 elif finish_clicked_at:
                     if not finished:
                         # The Finish button is gone: Edpuzzle moved on to the results screen.
@@ -198,17 +240,9 @@ class Solver:
                 advance = poll.get("advance") or {}
                 if poll.get("already_answered") and advance.get("enabled") \
                         and now - last_progress > 1.0:
-                    result = self._click_action("advance")
-                    if result.get("ok"):
-                        self.totals.answered += 1
-                        self.event(f"Moved on ({self.totals.answered} answered"
-                                   + (f"/{self.total_questions}" if self.total_questions else "")
-                                   + ").", "ok")
-                        last_progress = time.time()
-                        self.current = None
-                    else:
-                        self.event(f"Could not press Continue ({result.get('reason')}).", "warn")
-                        last_progress = time.time()
+                    self._advance(poll, now, "feedback")
+                    time.sleep(l.tick)
+                    continue
 
                 if video and video.get("paused") and not self._video_done(video):
                     if time.time() - last_play > 15:
@@ -227,9 +261,9 @@ class Solver:
                         self._ensure_player(timeout=8)
                         last_play = time.time()
 
-            if time.time() - last_progress > 6 * 60:
+            if time.time() - last_progress > 90:
                 raise JobError(
-                    "No progress for 6 minutes — stopped. " + self._stuck_hint(poll), "stuck")
+                    "No progress for 90 seconds — stopped. " + self._stuck_hint(poll), "stuck")
 
             time.sleep(l.tick)
 
@@ -398,29 +432,8 @@ class Solver:
             if poll.get("already_answered") or signature in self.skipped:
                 # Edpuzzle is replaying a question that was answered before: the
                 # inputs are disabled, so clicking can never select anything.
-                first_time = signature not in self.skipped
                 self.skipped.add(signature)
-                result = self._click_action("advance")
-                if result.get("ok"):
-                    self.totals.answered += 1
-                    self.event("Question was already answered — continued past it.", "info")
-                    self.current = None
-                elif first_time:
-                    detail = {}
-                    try:
-                        detail = self.page.dump_card()
-                    except Exception:  # noqa: BLE001
-                        detail = {}
-                    try:
-                        if self.debug_path:
-                            self.page.screenshot(self.debug_path.replace("-card.html", "-paused.png"))
-                    except Exception:  # noqa: BLE001
-                        pass
-                    self.event("Question already answered; waiting for a Continue button. "
-                               + json.dumps({"advance": poll.get("advance"),
-                                             "finish": poll.get("finish"),
-                                             "buttons": detail.get("buttons", [])})[:700], "warn")
-                self.current = None
+                self._advance(poll, now, "replay")
                 return True
             if not self._dumped:
                 self._dumped = True
@@ -445,6 +458,50 @@ class Solver:
         if st.phase in ("wait", "advancing"):
             return self._step_feedback(st, poll, now)
         return False
+
+    @staticmethod
+    def _card_key(poll):
+        if poll.get("note"):
+            return ("note", poll.get("note"))
+        question = poll.get("question") or {}
+        if not question and poll.get("already_answered"):
+            return ("feedback", bool(poll.get("advance")))
+        return ("card", question.get("signature") or question.get("text"))
+
+    def _advance(self, poll, now, kind):
+        result = self._click_action("advance")
+        self.pending_advance = (self._card_key(poll), kind, now, 1)
+        if not result.get("ok"):
+            self.event("Continue did not register. Checking the card again.", "warn")
+        else:
+            self.event("Pressed Continue on a note." if kind == "note" else
+                       "Pressed Next question." if kind == "group" else "Pressed Continue.")
+
+    def _check_advance(self, poll, now):
+        """Count a transition once, even if Firefox reported a no-op click."""
+        key, kind, at, tries = self.pending_advance
+        if self._card_key(poll) != key:
+            self.pending_advance = None
+            self.current = None
+            if kind == "note":
+                self.event("Continued past the note.", "ok")
+            else:
+                self.totals.answered += 1
+                self.event(f"Moved on ({self.totals.answered} answered"
+                           + (f"/{self.total_questions}" if self.total_questions else "")
+                           + ").", "ok")
+            return False
+        if now - at >= 4:
+            if tries >= 3:
+                raise JobError("The card did not change after Continue.", "advance_stuck")
+            if (poll.get("advance") or {}).get("enabled") and not poll.get("submit"):
+                self.event("Card unchanged. Retrying Continue.", "warn")
+                if tries == 1:
+                    self.page.call("click", "advance", default={})
+                else:
+                    self._click_action("advance")
+            self.pending_advance = (key, kind, now, tries + 1)
+        return True
 
     def _click_option(self, index: int, attempt: int = 1) -> bool:
         """Native WebDriver click first (trusted), synthetic DOM click second."""
@@ -585,6 +642,14 @@ class Solver:
                 st.submitted_at = st.submitted_at or now
                 return False
             st.submit_waits += 1
+            advance = poll.get("advance") or {}
+            selected = poll.get("selected") or []
+            ready = (not st.options or (st.chosen and
+                     all(i < len(selected) and selected[i] for i in st.chosen)))
+            if (st.submit_waits >= 2 and ready and advance.get("enabled")
+                    and str(advance.get("label")).strip().lower() == "next question"):
+                self._advance(poll, now, "group")
+                return True
             if st.submit_waits > l.submit_waits:
                 raise JobError("The Submit button never appeared.", "submit_missing")
             return False
@@ -609,7 +674,7 @@ class Solver:
 
     def _step_feedback(self, st: QuestionState, poll: dict, now: float) -> bool:
         l = self.limits
-        feedback = poll.get("feedback")
+        feedback = poll.get("feedback") if st.phase == "wait" else None
         if feedback and feedback.get("kind") == "correct":
             self.totals.correct += 1
             self.event("Edpuzzle marked it correct.", "ok")
@@ -637,13 +702,7 @@ class Solver:
             if now - st.last_action < 0.5:
                 return False
             st.last_action = now
-            result = self._click_action("advance")
-            if not result.get("ok"):
-                raise JobError(f"Could not press Continue ({result.get('reason')}).", "click_failed")
-            self.totals.answered += 1
-            self.event(f"Moved on ({self.totals.answered} answered"
-                       + (f"/{self.total_questions}" if self.total_questions else "") + ").", "ok")
-            self.current = None
+            self._advance(poll, now, "feedback")
             return True
 
         if st.submitted_at and now - st.submitted_at > l.feedback_timeout:

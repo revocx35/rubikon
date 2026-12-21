@@ -436,3 +436,73 @@ def test_solver_handles_missing_auth_token(monkeypatch, player_on):
         assert page.opens == 2
         assert llm.calls == page.plays == 0
         assert clock.elapsed < 60
+
+
+@pytest.fixture
+def fast_clock(monkeypatch):
+    class Clock:
+        elapsed = 1000.0
+
+        def time(self):
+            return self.elapsed
+
+        def sleep(self, seconds):
+            self.elapsed += seconds
+
+    clock = Clock()
+    monkeypatch.setattr("app.solver.time", clock)
+    return clock
+
+
+class NotePage(FakePage):
+    note = True
+    attempts = 0
+    opens = 0
+
+    def navigate(self, url):
+        self.opens += 1
+        super().navigate(url)
+
+    def poll(self, time_hint=None):
+        if self.note:
+            return {"note": "Teacher note", "advance": {"label": "Continue", "enabled": True}}
+        return super().poll(time_hint)
+
+    def call(self, method, *args, default=None):
+        if self.note and method == "click" and args == ("advance",):
+            self.attempts += 1
+            self.note = self.attempts < 2
+            return {"ok": True}
+        return super().call(method, *args, default=default)
+
+
+def test_note_retries_noop_then_answers_same_timestamp(fast_clock):
+    page = NotePage()
+    llm = FakeLLM()
+    result = Solver(page, llm).run("https://edpuzzle.com/assignments/x/watch")
+    assert page.attempts == 2
+    assert llm.calls == result["answered"] == 1
+
+
+def test_stuck_note_reopens_only_once(fast_clock):
+    page = NotePage()
+    page.attempts = -10
+    with pytest.raises(JobError, match="card did not change"):
+        Solver(page, FakeLLM()).run("https://edpuzzle.com/assignments/x/watch")
+    assert page.opens == 2
+    assert page.attempts == -4
+
+
+def test_next_question_without_submit_requires_selection(fast_clock):
+    class GroupPage(FakePage):
+        def poll(self, time_hint=None):
+            data = super().poll(time_hint)
+            if data["question"]:
+                data["submit"] = None
+                data["advance"] = {"enabled": True, "label": "Next question"}
+            return data
+
+    page = GroupPage()
+    result = Solver(page, FakeLLM()).run("https://edpuzzle.com/assignments/x/watch")
+    assert page.clicks == [("option", 0), ("advance",), ("finish",)]
+    assert result["answered"] == 1

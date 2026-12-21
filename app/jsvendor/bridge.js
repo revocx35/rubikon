@@ -118,9 +118,6 @@
           } catch (e) {
             found = null;
           }
-          if (!found) {
-            found = { text: q.text, options: [], el: null, signature: "api:" + (q.id || "") };
-          }
         }
         if (found) {
           found.text = found.text || q.text;
@@ -172,8 +169,8 @@
   /** The bundled extension's panel floats over the card; hide it while the app drives. */
   function hideExtensionUi() {
     try {
-      var root = root.document.getElementById("epai-root");
-      if (root) root.style.setProperty("display", "none", "important");
+      var panel = root.document.getElementById("epai-root");
+      if (panel) panel.style.setProperty("display", "none", "important");
       var bubble = root.document.getElementById("epai-bubble");
       if (bubble) bubble.style.setProperty("display", "none", "important");
     } catch (e) { /* ignore */ }
@@ -181,7 +178,17 @@
 
   S.poll = function (timeHint) {
     hideExtensionUi();
-    var d = pick(timeHint);
+    var body = String(root.document.body && root.document.body.innerText || "");
+    // Notes may share a timestamp with a question. Ignore the upcoming API
+    // prompt until the actual input card has replaced the note.
+    var note = /(?:^|\n)\s*Note\s*(?:\n|$)/i.test(body) &&
+      /\bRewatch\b/i.test(body) &&
+      !Array.from(root.document.querySelectorAll(
+        'input[type="radio"],input[type="checkbox"],textarea,[contenteditable="true"],[role="textbox"]'
+      )).some(function (el) {
+        return !el.closest("#epai-root") && el.getClientRects().length;
+      });
+    var d = note ? null : pick(timeHint);
     S.draft = d;
     var selected = [];
     if (d && d.options) {
@@ -195,7 +202,7 @@
       // Buttons matter even when no question is detected: after a submit the
       // card stops matching but its Continue is the way forward.
       var scope = promptScope(d || { text: "", el: null });
-      var s = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
+      var s = EPAI.scrape.findAction(scope, "submit", { depth: 14, enabledOnly: false });
       if (s) submit = { label: s.label, enabled: !!s.enabled };
       var a = EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false });
       if (a) advance = { label: a.label, enabled: !!a.enabled };
@@ -244,6 +251,7 @@
     } catch (e) { /* ignore */ }
 
     return {
+      note: note ? body.split(/(?:^|\n)\s*Note\s*\n/i).pop().slice(0, 160) || true : false,
       already_answered: alreadyAnswered || locked,
       url: String(root.location && root.location.href || ""),
       title: String(root.document.title || ""),
@@ -254,7 +262,7 @@
       feedback: fb,
       finish: fin ? { label: fin.label } : null,
       video: videoState(),
-      body: String((root.document.body && root.document.body.innerText) || "").slice(0, 300)
+      body: body.slice(0, 300)
     };
   };
 
@@ -273,10 +281,10 @@
 
   S.click = function (what) {
     var d = S.draft;
-    var scope = d && d.el ? d.el : null;
+    var scope = d ? promptScope(d) : root.document.body;
     var found = null;
     if (what === "submit") {
-      found = scope ? EPAI.scrape.findAction(scope, "submit", { enabledOnly: false }) : null;
+      found = scope ? EPAI.scrape.findAction(scope, "submit", { depth: 14, enabledOnly: false }) : null;
     } else if (what === "advance") {
       found = scope ? EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false }) : null;
     } else if (what === "finish") {
@@ -351,7 +359,15 @@
 
   /* ---- element marking, so the driver can issue real WebDriver clicks ---- */
 
+  function clearMarks(name) {
+    root.document.querySelectorAll("[" + name + "]").forEach(function (el) {
+      el.removeAttribute(name);
+    });
+  }
+
   S.markOptions = function () {
+    clearMarks("data-ea-opt");
+    clearMarks("data-ea-input");
     var d = S.draft;
     if (!d || !d.options) return 0;
     var n = 0;
@@ -389,10 +405,11 @@
   };
 
   S.markAction = function (what) {
+    clearMarks("data-ea-act");
     var d = S.draft;
     var scope = d ? promptScope(d) : root.document.body;
     var found = null;
-    if (what === "submit") found = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
+    if (what === "submit") found = EPAI.scrape.findAction(scope, "submit", { depth: 14, enabledOnly: false });
     else if (what === "advance") found = EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false });
     else if (what === "retry") found = EPAI.scrape.findAction(scope, "retry", { depth: 14, enabledOnly: false });
     else if (what === "finish") found = EPAI.scrape.findDocumentAction("finish");

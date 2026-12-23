@@ -132,6 +132,7 @@ def remove_font(cfg: dict | None = None, font_id: str | None = None) -> None:
 
 _X_CHARS = "acemnorsuvwxz"   # lowercase without ascenders or descenders
 X_HEIGHT = 0.4 * FONT_PX     # every face is scaled to this x-height (Caveat's own at FONT_PX)
+MAX_STROKE = 2.0             # px added to each side of a light face's strokes; more would fill small loops
 _draw_text = ImageDraw.ImageDraw.text   # measuring must not go through a patched text()
 
 
@@ -169,7 +170,32 @@ def _normalise(data: bytes, font):
     return font, -float(ink[1])
 
 
+def _pen_width(data: bytes, size: float) -> float | None:
+    """Median stroke width (px at [size]) of the x-height letters, from ink area over outline length."""
+    zoom = 4   # thin strokes are only a pixel or so wide at the drawing size
+    font = ImageFont.truetype(io.BytesIO(data), round(size * zoom))
+    widths = []
+    for char in _X_CHARS:
+        left, top, right, bottom = map(round, font.getbbox(char, anchor="ls"))
+        if right <= left or bottom <= top:
+            continue
+        mask = Image.new("L", (right - left + 8, bottom - top + 8))
+        _draw_text(ImageDraw.Draw(mask), (4 - left, 4 - top), char, font=font, fill=255, anchor="ls")
+        mask = mask.point(lambda p: 255 if p > 127 else 0)
+        area = mask.histogram()[255]
+        edge = area - mask.filter(ImageFilter.MinFilter(3)).histogram()[255]
+        if edge:
+            widths.append(2 * area / edge / zoom)
+    if len(widths) < 3:
+        return None
+    widths.sort()
+    return widths[len(widths) // 2]
+
+
 def _fonts(cfg):
+    """Load every face as (font, characters, dy, stroke), matched in size, baseline and pen width.
+
+    Lighter faces are stroked up to the boldest one, never the reverse: thinning can break a stroke."""
     with _font_lock:
         blobs = [p.read_bytes() for p in _paths(cfg).values()]
     if not blobs:
@@ -178,8 +204,14 @@ def _fonts(cfg):
     for data in blobs:
         font, cmap = _load(data)
         font, dy = _normalise(data, font)
-        fonts.append((font, cmap, dy))
-    return fonts
+        fonts.append((font, cmap, dy, _pen_width(data, font.size)))
+    boldest = max((face[3] or 0.0 for face in fonts), default=0.0)
+    matched = []
+    for font, cmap, dy, pen in fonts:
+        stroke = min(MAX_STROKE, (boldest - pen) / 2) if pen else 0.0
+        # The added ink also reaches below the letters; lift them back onto the baseline.
+        matched.append((font, cmap, dy - stroke, stroke))
+    return matched
 
 
 def _paper(rng: random.Random) -> Image.Image:
@@ -197,6 +229,7 @@ class Glyph:
     scale_x: float
     advance: float
     dy: float = 0.0
+    stroke: float = 0.0
 
 
 @dataclass
@@ -216,9 +249,9 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
             runs = []
             size = 0.0
             for char in word:
-                choices = [(face[0], face[2] if len(face) > 2 else 0.0)
+                choices = [(face[0], *face[2:])
                            for face in fonts if ord(char) in face[1]]
-                font, dy = rng.choice(choices) if choices else (primary, 0.0)
+                font, *fit = rng.choice(choices) if choices else (primary, *fonts[0][2:])
                 scale_x = rng.uniform(0.96, 1.04)
                 advance = max(0.0, font.getlength(char) * scale_x + rng.uniform(-0.55, 0.65))
                 if runs and size + advance > width:
@@ -226,7 +259,7 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
                         lines.append(line)
                     lines.append([Word(runs, size)])
                     line, used, runs, size = [], 0.0, [], 0.0
-                runs.append(Glyph(char, font, scale_x, advance, dy))
+                runs.append(Glyph(char, font, scale_x, advance, *fit))
                 size += advance
             if line and used + size > width:
                 lines.append(line)
@@ -239,11 +272,13 @@ def _wrap(fonts, text: str, width: int, space: float, rng: random.Random) -> lis
 
 def _glyph_mask(glyph: Glyph, rng: random.Random) -> tuple[Image.Image, int, int]:
     """Transform around the baseline, allowing room for accents and overhangs."""
-    left, top, right, bottom = map(round, glyph.font.getbbox(glyph.text, anchor="ls"))
+    left, top, right, bottom = map(round, glyph.font.getbbox(
+        glyph.text, anchor="ls", stroke_width=glyph.stroke))
     pad = 8
     x, y = pad - left, pad - top
     mask = Image.new("L", (right - left + 2 * pad, bottom - top + 2 * pad))
-    ImageDraw.Draw(mask).text((x, y), glyph.text, font=glyph.font, anchor="ls", fill=232)
+    ImageDraw.Draw(mask).text((x, y), glyph.text, font=glyph.font, anchor="ls", fill=232,
+                              stroke_width=glyph.stroke)
     weight = rng.uniform(-0.12, 0.16)
     edge = ImageFilter.MaxFilter(3) if weight > 0 else ImageFilter.MinFilter(3)
     mask = Image.blend(mask, mask.filter(edge), abs(weight))

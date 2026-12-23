@@ -123,7 +123,8 @@ Turkish letters in each sample if you want those letters to vary too.
 
 Rubikon picks a font for each character from the fonts that contain it. Even with one font, letters vary
 slightly in size, tilt, slant, spacing, position and stroke weight. Each line follows a gently drifting
-baseline. These effects apply automatically to newly rendered pages. Use `paper: true` with answer
+baseline. When fonts differ in boldness, the thinner ones are thickened to match the
+boldest. These effects apply automatically to newly rendered pages. Use `paper: true` with answer
 text only for blank sheets. For handwriting on a worksheet or assigned book pages, send the clean
 original PDF as `worksheet_base64` to submit or revise, plus one placement per answer line.
 

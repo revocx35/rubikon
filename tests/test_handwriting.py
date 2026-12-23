@@ -155,8 +155,34 @@ def test_render_uses_normalised_faces(samples):
     hw.save_font(samples[0])
     hw.save_font(_small_and_high(samples[0]))
     fonts = hw._fonts(None)
-    assert len(fonts) == 2 and all(len(f) == 3 for f in fonts)
-    for font, _, dy in fonts:
+    assert len(fonts) == 2 and all(len(f) == 4 for f in fonts)
+    for font, _, dy, stroke in fonts:
         h, bottom = hw._ink(font)
-        assert abs(h - hw.X_HEIGHT) <= 2 and abs(bottom + dy) <= 1
-    assert max(dy for _, _, dy in fonts) > 10                # the lifted face is pulled down
+        assert abs(h - hw.X_HEIGHT) <= 2 and abs(bottom + dy + stroke) <= 1
+    assert max(dy for _, _, dy, _ in fonts) > 10                # the lifted face is pulled down
+
+
+def test_lighter_faces_are_stroked_to_the_boldest(monkeypatch):
+    root = Path("/usr/share/fonts/truetype")
+    pair = [next(root.rglob(name), None) for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf")]
+    if not all(pair):
+        pair = [next(root.rglob(name), None) for name in ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf")]
+    if not all(pair):
+        pytest.skip("Need a regular and a bold face")
+    monkeypatch.setattr(hw, "_paths", lambda cfg=None: dict(enumerate(pair)))
+    light, bold = hw._fonts(None)
+    pens = [hw._pen_width(p.read_bytes(), f[0].size) for p, f in zip(pair, (light, bold))]
+    assert pens[1] - pens[0] > 0.5
+    assert bold[3] == 0 and light[3] == pytest.approx((pens[1] - pens[0]) / 2)
+
+    def ink(face, stroke):
+        glyph = hw.Glyph("l", face[0], 1.0, 10, face[2], stroke)
+        mask = hw._glyph_mask(glyph, random.Random(1))[0]
+        return sum(i * n for i, n in enumerate(mask.histogram()))
+
+    target = ink(bold, 0.0)
+    assert abs(ink(light, light[3]) - target) < abs(ink(light, 0.0) - target) / 2
+
+    # One face alone keeps its own weight.
+    monkeypatch.setattr(hw, "_paths", lambda cfg=None: {"original": pair[0]})
+    assert hw._fonts(None)[0][3] == 0

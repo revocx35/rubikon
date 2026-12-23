@@ -216,6 +216,11 @@ Before mixing, every face is normalised (`_normalise`): it is reloaded at the si
 letters sit on the baseline. Uploaded handwriting fonts are often small and drawn high in the em box (the owner's
 'My Handwriting' sat ~0.3 em up at half Caveat's size), which made mixed letters jump. Scale is clamped to 0.5–2.5×.
 
+Pen width is matched too. `_pen_width` measures each scaled face (2 × ink area / outline length, median over the
+x-height letters, at 4× size) and `_fonts` gives every lighter face a per-glyph `stroke` that brings it up to the
+boldest one, capped at `MAX_STROKE` per side. Strokes are only ever thickened, since thinning can break them. The
+boldest face, or a single font on its own, is drawn unchanged.
+
 Worksheets keep their original pages. With `worksheet_base64` and `placements`, `write_on_pdf` draws each answer
 line as a transparent 1-bit ink stencil over the clean PDF (points from the visible top left, y at the baseline).
 Lines that do not fit are refused before anything is stored. Once an entry holds a submitted PDF, a blank-sheet

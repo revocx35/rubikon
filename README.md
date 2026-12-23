@@ -123,9 +123,17 @@ Turkish letters in each sample if you want those letters to vary too.
 
 Rubikon picks a font for each character from the fonts that contain it. Even with one font, letters vary
 slightly in size, tilt, slant, spacing, position and stroke weight. Each line follows a gently drifting
-baseline. These effects apply automatically to newly rendered pages. The agent sets `paper: true` on
-`submit_homework` when a task needs it — send the answer text instead of a PDF and Rubikon renders it in your
-letters as a grayscale, scan-style PDF. `paper` without a font is refused, never silently typed.
+baseline. These effects apply automatically to newly rendered pages. Use `paper: true` with answer
+text only for blank sheets. For handwriting on a worksheet or assigned book pages, send the clean
+original PDF as `worksheet_base64` to submit or revise, plus one placement per answer line.
+
+```json
+{"placements": [{"page": 1, "x": 50, "y": 125, "width": 160, "size": 14, "text": "Answer"}]}
+```
+
+Use PDF points from the visible top left. Page numbers start at 1 and y marks the baseline.
+Lines that exceed their width are rejected. Adjust the placement or split the answer across lines.
+Both handwriting modes require an uploaded font. A finished `pdf_base64` always takes precedence.
 
 ## Agent access (MCP)
 

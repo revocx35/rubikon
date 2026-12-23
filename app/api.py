@@ -44,6 +44,8 @@ class HomeworkIn(BaseModel):
     pdf_base64: str = ""
     filename: str = ""
     paper: bool = False
+    worksheet_base64: str = ""
+    placements: list[dict] | None = None
 
 
 class DiscoverIn(BaseModel):
@@ -64,6 +66,8 @@ class ReviseIn(BaseModel):
     pdf_base64: str = ""
     filename: str = ""
     paper: bool = False
+    worksheet_base64: str = ""
+    placements: list[dict] | None = None
 
 
 class NoteIn(BaseModel):
@@ -611,6 +615,9 @@ def agent_submit_homework(body: HomeworkIn):
     pdf = _decode_pdf(data.pop("pdf_base64", "")) if data.get("pdf_base64") else None
     data.pop("pdf_base64", None)
     data["pdf_bytes"] = pdf
+    worksheet = data.pop("worksheet_base64")
+    data["worksheet"] = _decode_pdf(worksheet) if worksheet and not pdf else None
+    data.pop("filename", None)
     try:
         homework = homework_mod.submit(ctx.store, **data)
     except homework_mod.HomeworkError as exc:
@@ -664,6 +671,9 @@ def agent_revise_homework(homework_id: str, body: ReviseIn):
     pdf = _decode_pdf(data.pop("pdf_base64", "")) if data.get("pdf_base64") else None
     data.pop("pdf_base64", None)
     data["pdf_bytes"] = pdf
+    worksheet = data.pop("worksheet_base64")
+    data["worksheet"] = _decode_pdf(worksheet) if worksheet and not pdf else None
+    data.pop("filename", None)
     try:
         homework = homework_mod.revise(ctx.store, homework_id, **data)
     except homework_mod.HomeworkError as exc:

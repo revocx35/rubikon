@@ -32,12 +32,11 @@ INSTRUCTIONS = (
     "On the next run, call homework_queue, solve the approved items and call submit_homework "
     "with their homework_id plus the filled PDF. Items in state revision_requested already have "
     "a PDF and the user's change note — fix that PDF and call revise_homework instead. "
-    "If the teacher wants the work handwritten (a sheet to fill by hand, 'handwritten notes', "
-    "a report the teacher expects on real paper, or any homework where a typed/printed "
-    "submission would look off), do not build a typed PDF: call submit_homework with "
-    "paper=true and put the whole answer text in `submission` — Rubikon renders it in the "
-    "owner's own handwriting font in a scan-style PDF. Leave paper=false for assignments "
-    "that are naturally digital (worksheets to type into, presentations, documents). "
+    "Use the original attachment or assigned book pages, including on revisions. "
+    "For handwritten work (including yazılı), send the clean original as worksheet_base64 "
+    "with placements for each answer. Never type the answers or create a separate sheet. "
+    "If the original is unavailable, report the blocker. Only use paper=true with text alone "
+    "when there is no attachment and no assigned page. "
     "Rubikon's own model reviews the submission for human-likeness and completeness. "
     "Poll homework_status: state 'revise' carries review problems — call revise_homework with "
     "the corrected PDF and check again; state 'ready' means the review passed and the PDF "
@@ -170,7 +169,8 @@ def build(store, runner) -> FastMCP:
                         coursework_id: str = "", page_url: str = "", due_at: str = "",
                         sources: list[str] | None = None, homework_id: str = "",
                         pdf_base64: str = "", filename: str = "submission.pdf",
-                        paper: bool = False) -> dict:
+                        paper: bool = False, worksheet_base64: str = "",
+                        placements: list[dict] | None = None) -> dict:
         """Hand in a solved non-Edpuzzle homework as a filled PDF.
 
         Build the PDF first, then send it as base64 in pdf_base64 (max 20 MB, 40
@@ -178,10 +178,12 @@ def build(store, runner) -> FastMCP:
         PDF is possible. Pass homework_id to fill a queued discovery. The review
         runs immediately; state 'ready' means it passed, 'revise' lists problems.
 
-        Set paper=true when the homework has to look written by hand (a teacher
-        who wants it on real paper): send no pdf_base64 and put the whole answer in
-        `submission` — it is rendered in the owner's handwriting as a grayscale
-        scan-style PDF. A pdf_base64 still wins when both are given.
+        For handwriting on an attachment or assigned pages (including yazılı), send
+        worksheet_base64 (clean original PDF) and placements, one per answer line.
+        Example [{"page":1,"x":50,"y":125,"width":160,"size":14,"text":"Answer"}].
+        Page starts at 1. Use PDF points from top left, y at baseline, size 10-36.
+        Leave pdf_base64 empty because a finished PDF always wins. Only use paper=true
+        with submission text alone if there is no attachment or assigned page.
         """
         try:
             homework = homework_mod.submit(
@@ -189,7 +191,8 @@ def build(store, runner) -> FastMCP:
                 subject=subject, course=course, course_id=course_id,
                 coursework_id=coursework_id, page_url=page_url, due_at=due_at,
                 sources=sources or [], homework_id=homework_id,
-                pdf_bytes=_b64(pdf_base64), paper=paper,
+                pdf_bytes=_b64(pdf_base64), paper=paper, placements=placements,
+                worksheet=_b64(worksheet_base64) if worksheet_base64 and not pdf_base64 else None,
             )
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
@@ -198,15 +201,24 @@ def build(store, runner) -> FastMCP:
     @mcp.tool()
     def revise_homework(homework_id: str, submission: str = "", sources: list[str] | None = None,
                         note: str = "", pdf_base64: str = "", filename: str = "revision.pdf",
-                        paper: bool = False) -> dict:
+                        paper: bool = False, worksheet_base64: str = "",
+                        placements: list[dict] | None = None) -> dict:
         """Replace the submission with a corrected filled PDF and review it again.
 
-        Same `paper` meaning as submit_homework: send the answer text instead of a PDF.
+        For handwriting on an attachment or assigned pages (including yazılı), send
+        worksheet_base64 (clean original PDF) and placements, one per answer line.
+        Example [{"page":1,"x":50,"y":125,"width":160,"size":14,"text":"Answer"}].
+        Page starts at 1. Use PDF points from top left, y at baseline, size 10-36.
+        Leave pdf_base64 empty because a finished PDF always wins. Only use paper=true
+        with submission text alone if there is no attachment or assigned page.
         """
         try:
             homework = homework_mod.revise(store, homework_id, submission,
                                            sources=sources, note=note,
-                                           pdf_bytes=_b64(pdf_base64), paper=paper)
+                                           pdf_bytes=_b64(pdf_base64), paper=paper,
+                                           placements=placements,
+                                           worksheet=_b64(worksheet_base64)
+                                           if worksheet_base64 and not pdf_base64 else None)
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
         return {"ok": True, "homework": homework_mod.view(store, homework)}

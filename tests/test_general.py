@@ -708,3 +708,38 @@ def test_draft_upload_does_not_stamp_concurrent_revision(store, fake_llm, monkey
     with pytest.raises(homework_mod.HomeworkError, match="earlier PDF"):
         homework_mod.upload_draft(store, hw["id"])
     assert store.homework(hw["id"])["draft_at"] is None
+
+
+def test_handwriting_revision_keeps_worksheet(store, fake_llm):
+    from pypdf import PdfReader
+
+    handwriting.save_font(_sample_font(), store.config())
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject
+
+    writer = PdfWriter()
+    writer.append(BytesIO(make_pdf(2)))
+    ruled = DecodedStreamObject()
+    ruled.set_data(b"20 245 m 140 245 l S")
+    writer.pages[1].replace_contents(ruled)
+    source = BytesIO()
+    writer.write(source)
+    original = source.getvalue()
+    hw = homework_mod.submit(store, title="Worksheet", pdf_bytes=original, submission="typed")
+    key = hw["id"]
+    homework_mod.request_revision(store, key, "yazılı")
+    with pytest.raises(homework_mod.HomeworkError, match="Keep the original"):
+        homework_mod.revise(store, key, submission="answer", paper=True)
+    assert store.homework(key)["state"] == "revision_requested"
+    assert store.homework(key)["revision"] == 0
+    lines = [dict(page=2, x=20, y=50, width=120, text="İslam")]
+    out = homework_mod.revise(store, key, worksheet=original, placements=lines)
+    assert out["paper"] and out["revision"] == 1
+    assert "İslam" in out["submission"]
+    pages = PdfReader(os.path.join(homework_mod.UPLOAD_DIR, out["submission_file"])).pages
+    assert len(pages) == 2 and pages[0].get_contents() is None
+    contents = pages[1].get_contents().get_data()
+    assert b"/IM true" in contents and ruled.get_data() in contents
+    with pytest.raises(homework_mod.HomeworkError, match="line 1"):
+        homework_mod.revise(store, key, worksheet=original, placements=[dict(lines[0], width=1)])
+    assert store.homework(key)["revision"] == 1

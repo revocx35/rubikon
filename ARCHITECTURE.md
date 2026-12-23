@@ -216,6 +216,11 @@ Before mixing, every face is normalised (`_normalise`): it is reloaded at the si
 letters sit on the baseline. Uploaded handwriting fonts are often small and drawn high in the em box (the owner's
 'My Handwriting' sat ~0.3 em up at half Caveat's size), which made mixed letters jump. Scale is clamped to 0.5–2.5×.
 
+Worksheets keep their original pages. With `worksheet_base64` and `placements`, `write_on_pdf` draws each answer
+line as a transparent 1-bit ink stencil over the clean PDF (points from the visible top left, y at the baseline).
+Lines that do not fit are refused before anything is stored. Once an entry holds a submitted PDF, a blank-sheet
+`paper` revision is refused (`worksheet_required`). A finished `pdf_base64` still wins.
+
 ## Security model
 
 - SSO (authentik forward auth) in front of the UI and API; `/mcp` and `/agent/*` bypass SSO

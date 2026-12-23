@@ -335,3 +335,81 @@ def render_pdf(text: str, out_path: Path, seed: str = "", cfg: dict | None = Non
     first, rest = pages[0], pages[1:]
     first.save(out_path, "PDF", resolution=DPI, quality=97, save_all=True, append_images=rest)
     return len(pages)
+
+
+def _line_mask(fonts, text, rng):
+    """Draw one line at native resolution, retaining its baseline for placement."""
+    space = fonts[0][0].getlength(" ")
+    lines = _wrap(fonts, text, 6000, space, rng)
+    if len(lines) != 1 or not lines[0]:
+        raise HandwritingError("Use one short line per placement.", "bad_placement")
+    canvas = Image.new("L", (6200, 200), 255)
+    drift = _baseline(rng)
+    x = 80
+    for word in lines[0]:
+        for glyph in word.runs:
+            mask, ox, oy = _glyph_mask(glyph, rng)
+            y = 100 + round(drift[min(round(x), len(drift) - 1)] + glyph.dy)
+            canvas.paste(0, (round(x) - ox, y - oy), mask)
+            x += glyph.advance
+        x += space
+    canvas = canvas.point(lambda p: 255 if p >= 160 else 0, mode="1")
+    bounds = ImageChops.invert(canvas.convert("L")).getbbox()
+    if not bounds:
+        raise HandwritingError("No visible ink for this line.", "bad_placement")
+    return canvas.crop(bounds), bounds[3] - 100
+
+
+def write_on_pdf(data: bytes, placements: list[dict], seed: str, cfg: dict) -> bytes:
+    """Overlay transparent ink stencils. Coordinates are relative to the visible crop."""
+    import math
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject
+
+    if not placements or len(placements) > 300:
+        raise HandwritingError("Supply 1 to 300 worksheet lines.", "bad_placement")
+    fonts = _fonts(cfg)
+    rng = random.Random(seed)
+    writer = PdfWriter()
+    writer.append(io.BytesIO(data))
+    streams = {}
+    for i, line in enumerate(placements, 1):
+        error = HandwritingError(f"Check page, text and fit of worksheet line {i}.", "bad_placement")
+        number = line.get("page")
+        text = line.get("text")
+        if type(number) is not int or not 1 <= number <= len(writer.pages):
+            raise error
+        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+            raise error
+        values = [line.get("x"), line.get("y"), line.get("width"), line.get("size", 14)]
+        if not all(type(v) in (int, float) and 0 <= v <= 20000 and math.isfinite(v) for v in values):
+            raise error
+        x, y, width, size = values
+        page = writer.pages[number - 1]
+        if page.rotation:
+            page.transfer_rotation_to_content()
+        box = page.cropbox
+        mask, descent = _line_mask(fonts, text, rng)
+        scale = size / FONT_PX
+        w, h = mask.width * scale, mask.height * scale
+        bottom = y + descent * scale
+        if (not 10 <= size <= 36 or w > width or x + w > float(box.width)
+                or bottom > float(box.height) or bottom < h):
+            raise error
+        left = float(box.left) + x
+        low = float(box.top) - bottom
+        # A PDF image mask paints only zero bits, leaving the printed form intact.
+        streams.setdefault(number, []).append(
+            f"q 0.14 g {w:.4f} 0 0 {h:.4f} {left:.4f} {low:.4f} cm\n"
+            f"BI /W {mask.width} /H {mask.height} /IM true /BPC 1 /F /AHx ID\n"
+            f"{mask.tobytes().hex()}>\nEI Q\n")
+    for number, commands in streams.items():
+        page = writer.pages[number - 1]
+        original = page.get_contents()
+        stream = DecodedStreamObject()
+        stream.set_data(b"q\n" + (original.get_data() if original is not None else b"") +
+                        b"\nQ\n" + "".join(commands).encode("ascii"))
+        page.replace_contents(stream.flate_encode())
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()

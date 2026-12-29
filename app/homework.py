@@ -224,7 +224,8 @@ def request_revision(store, homework_id: str, note: str) -> dict:
 
 def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes: str,
                       paper: bool = False, worksheet: Optional[bytes] = None,
-                      placements: Optional[list[dict]] = None) -> None:
+                      placements: Optional[list[dict]] = None,
+                      book_spine: str = "") -> None:
     """Store the PDF (preferred) or the text, rendering it as handwriting when asked."""
     overlay = not pdf_bytes and (worksheet is not None or placements is not None)
     if overlay:
@@ -232,7 +233,9 @@ def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes
             raise HomeworkError("Send worksheet_base64 and placements together.", "bad_placement")
         try:
             pdf_mod.inspect(worksheet)
-            pdf_bytes = handwriting.write_on_pdf(worksheet, placements, homework_id, store.config())
+            pdf_bytes = handwriting.write_on_pdf(
+                worksheet, placements, homework_id, store.config(), book_spine=book_spine
+            )
         except (pdf_mod.PdfError, handwriting.HandwritingError) as exc:
             raise HomeworkError(str(exc), exc.code) from exc
         except Exception as exc:
@@ -276,7 +279,9 @@ def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes
                             "(Settings → Handwriting).", "no_font")
     target = os.path.join(UPLOAD_DIR, f"{homework_id}-paper.pdf")
     try:
-        pages = handwriting.render_pdf(notes, target, seed=homework_id, cfg=store.config())
+        pages = handwriting.render_pdf(
+            notes, target, seed=homework_id, cfg=store.config(), book_spine=book_spine
+        )
     except handwriting.HandwritingError as exc:
         raise HomeworkError(str(exc), exc.code) from exc
     except OSError as exc:
@@ -327,7 +332,8 @@ def submit(store, **fields: Any) -> dict:
         store.update_homework(homework_id, **patch)
         store.homework_event(homework_id, "Submission filled in by the agent.", level="info")
         _apply_submission(store, homework_id, pdf_bytes, notes, paper=bool(fields.get("paper")),
-                      worksheet=fields.get("worksheet"), placements=fields.get("placements"))
+                      worksheet=fields.get("worksheet"), placements=fields.get("placements"),
+                      book_spine=str(fields.get("book_spine") or ""))
         try:
             review_now(store, homework_id)
         except HomeworkError:
@@ -355,7 +361,8 @@ def submit(store, **fields: Any) -> dict:
     )
     store.homework_event(homework["id"], "Submitted by an agent.", level="info")
     _apply_submission(store, homework["id"], pdf_bytes, notes, paper=bool(fields.get("paper")),
-                  worksheet=fields.get("worksheet"), placements=fields.get("placements"))
+                  worksheet=fields.get("worksheet"), placements=fields.get("placements"),
+                  book_spine=str(fields.get("book_spine") or ""))
     try:
         review_now(store, homework["id"])
     except HomeworkError:
@@ -365,7 +372,8 @@ def submit(store, **fields: Any) -> dict:
 
 def revise(store, homework_id: str, submission: str = "", sources: Optional[list[str]] = None,
            note: str = "", pdf_bytes: Optional[bytes] = None, paper: bool = False,
-           worksheet: Optional[bytes] = None, placements: Optional[list[dict]] = None) -> dict:
+           worksheet: Optional[bytes] = None, placements: Optional[list[dict]] = None,
+           book_spine: str = "") -> dict:
     homework = _get(store, homework_id)
     if homework["state"] in TERMINAL_STATES:
         raise HomeworkError(f"Homework is {homework['state']}; start a new submission.", "bad_state")
@@ -374,7 +382,7 @@ def revise(store, homework_id: str, submission: str = "", sources: Optional[list
         raise HomeworkError("The revised submission is empty.", "bad_request")
     revision = int(homework.get("revision") or 0) + 1
     _apply_submission(store, homework_id, pdf_bytes, notes, paper=paper,
-                      worksheet=worksheet, placements=placements)
+                      worksheet=worksheet, placements=placements, book_spine=book_spine)
     if sources is not None:
         cleaned = [str(s).strip() for s in sources if str(s).strip()][:50]
         store.update_homework(homework_id, sources=json.dumps(cleaned))

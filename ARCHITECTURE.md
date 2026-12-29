@@ -196,13 +196,18 @@ submitted…uploaded ──(classroom watch: turned in)──► finished   (any
 ## Paper (handwriting)
 
 A homework a teacher expects on real paper is submitted with `paper: true` (agent only: `submit_homework` /
-`revise_homework`). `app/handwriting.py` then draws the answer text with the owner's own font over generated
-paper and simulates a grayscale flatbed scan. The renderer adds a thin leading edge, slight skew and
-seeded fine grain on a white surround. It uses no source scans at runtime and stores the result as
-the submission PDF, so the review, the Classroom draft and the hand-in all work unchanged. There is no font in
-the repo. Settings accepts repeated `file` fields (up to eight TTF/OTF fonts, 8 MB each). The original
-font remains active alongside content-addressed files in its `.variants` directory. DELETE with `font_id`
-removes one entry; omitting it clears the set. An empty set raises `no_font`.
+`revise_homework`). `app/handwriting.py` then draws the answer text with the owner's own font in dark pen/graphite
+ink (with paper-tooth stroke roughness) over full-color generated paper and simulates a phone scanner capture
+("Magic Color" style). The renderer adds uneven warm/cool ambient lighting, patchy corner shadow clouds, subtle
+fold/bend shading and tiny paper specks, a continuous non-planar `MESH` warp (page bow/curl, 2D paper waviness,
+residual camera perspective, and curved auto-crop desk edge shadows), phone-scanner tone enhancement, subtle lens
+chromatic aberration, optical softness/sharpening, and seeded CMOS luma/chroma noise. If `scan-bg.jpg` exists
+beside the database (`/data/scan-bg.jpg`), `_desk_backdrop` uses a seeded crop/flip of that desk photo behind the
+sheet's drop shadow (falling back to a muted desk tone when absent); no personal photos or fonts are stored in the
+repo. It stores the result as the submission PDF, so the review, the Classroom draft and the hand-in all work
+unchanged. There is no font in the repo. Settings accepts repeated `file` fields (up to eight TTF/OTF fonts, 8 MB
+each). The original font remains active alongside content-addressed files in its `.variants` directory. DELETE with
+`font_id` removes one entry; omitting it clears the set. An empty set raises `no_font`.
 
 For multiple fonts, fontTools reads Unicode coverage. The homework id seeds per-character choices in stable
 font order. Even with one font, layout picks each glyph’s width and spacing before wrapping. Drawing uses
@@ -222,9 +227,13 @@ boldest one, capped at `MAX_STROKE` per side. Strokes are only ever thickened, s
 boldest face, or a single font on its own, is drawn unchanged.
 
 Worksheets keep their original pages. With `worksheet_base64` and `placements`, `write_on_pdf` draws each answer
-line as a transparent 1-bit ink stencil over the clean PDF (points from the visible top left, y at the baseline).
-Lines that do not fit are refused before anything is stored. Once an entry holds a submitted PDF, a blank-sheet
-`paper` revision is refused (`worksheet_required`). A finished `pdf_base64` still wins.
+line as a transparent 1-bit ink stencil over the clean PDF (points from the visible top left, y at the baseline),
+then runs `scan_pdf` (via `pdftoppm` when available) to finish every page with the same full-color phone scan on
+the desk backdrop. Both `submit_homework` and `revise_homework` (REST and MCP) accept `book_spine` (`""`,
+`"left"`, `"right"`, or `"both"`) so book pages keep the binding edge free of the desk backdrop and add 3D
+open-book curvature (spine foreshortening, top/bottom arch toward the binding, deep-to-wide gutter shadow with arch
+highlight, and a deeper book-stack shadow on the desk). Lines that do not fit are refused before anything is stored. Once an entry holds a
+submitted PDF, a blank-sheet `paper` revision is refused (`worksheet_required`). A finished `pdf_base64` still wins.
 
 ## Security model
 

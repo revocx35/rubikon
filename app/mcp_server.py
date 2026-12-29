@@ -170,7 +170,8 @@ def build(store, runner) -> FastMCP:
                         sources: list[str] | None = None, homework_id: str = "",
                         pdf_base64: str = "", filename: str = "submission.pdf",
                         paper: bool = False, worksheet_base64: str = "",
-                        placements: list[dict] | None = None) -> dict:
+                        placements: list[dict] | None = None,
+                        book_spine: str = "") -> dict:
         """Hand in a solved non-Edpuzzle homework as a filled PDF.
 
         Build the PDF first, then send it as base64 in pdf_base64 (max 20 MB, 40
@@ -184,6 +185,9 @@ def build(store, runner) -> FastMCP:
         Page starts at 1. Use PDF points from top left, y at baseline, size 10-36.
         Leave pdf_base64 empty because a finished PDF always wins. Only use paper=true
         with submission text alone if there is no attachment or assigned page.
+        For pages inside a book, set book_spine to "left" (right-hand page, hides desk
+        background on the left), "right" (left-hand page, hides desk on the right), or
+        "both"; leave empty for loose sheets.
         """
         try:
             homework = homework_mod.submit(
@@ -192,6 +196,7 @@ def build(store, runner) -> FastMCP:
                 coursework_id=coursework_id, page_url=page_url, due_at=due_at,
                 sources=sources or [], homework_id=homework_id,
                 pdf_bytes=_b64(pdf_base64), paper=paper, placements=placements,
+                book_spine=book_spine,
                 worksheet=_b64(worksheet_base64) if worksheet_base64 and not pdf_base64 else None,
             )
         except homework_mod.HomeworkError as exc:
@@ -202,7 +207,8 @@ def build(store, runner) -> FastMCP:
     def revise_homework(homework_id: str, submission: str = "", sources: list[str] | None = None,
                         note: str = "", pdf_base64: str = "", filename: str = "revision.pdf",
                         paper: bool = False, worksheet_base64: str = "",
-                        placements: list[dict] | None = None) -> dict:
+                        placements: list[dict] | None = None,
+                        book_spine: str = "") -> dict:
         """Replace the submission with a corrected filled PDF and review it again.
 
         For handwriting on an attachment or assigned pages (including yazılı), send
@@ -211,12 +217,15 @@ def build(store, runner) -> FastMCP:
         Page starts at 1. Use PDF points from top left, y at baseline, size 10-36.
         Leave pdf_base64 empty because a finished PDF always wins. Only use paper=true
         with submission text alone if there is no attachment or assigned page.
+        For pages inside a book, set book_spine to "left" (right-hand page, hides desk
+        background on the left), "right" (left-hand page, hides desk on the right), or
+        "both"; leave empty for loose sheets.
         """
         try:
             homework = homework_mod.revise(store, homework_id, submission,
                                            sources=sources, note=note,
                                            pdf_bytes=_b64(pdf_base64), paper=paper,
-                                           placements=placements,
+                                           placements=placements, book_spine=book_spine,
                                            worksheet=_b64(worksheet_base64)
                                            if worksheet_base64 and not pdf_base64 else None)
         except homework_mod.HomeworkError as exc:

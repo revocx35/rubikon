@@ -89,8 +89,8 @@ def test_baseline_is_smooth_bounded_and_seeded():
     assert max(abs(a - b) for a, b in zip(curve, curve[1:])) < 0.08
 
 
-def test_flatbed_pages_match_scan_profile(samples, tmp_path):
-    from PIL import ImageStat
+def test_phone_scan_pages_match_color_profile(samples, tmp_path):
+    from PIL import ImageChops, ImageStat
     from pypdf import PdfReader
 
     hw.save_font(samples[0])
@@ -108,14 +108,40 @@ def test_flatbed_pages_match_scan_profile(samples, tmp_path):
 
     pages = render()
     for page in pages:
-        assert page.mode == "L"
-        assert page.getpixel((0, 0)) == 255
-        assert page.crop((90, 120, 800, 220)).getextrema()[0] < 100
-        paper = ImageStat.Stat(page.crop((48, 650, 100, 850)))
-        assert 235 < paper.mean[0] < 245
-        assert 2 < paper.stddev[0] < 4.5
+        assert page.mode == "RGB"
+        assert page.size == hw.PAGE
+        # Full color (not grayscale): RGB channels diverge across the scan.
+        r, g, b = page.split()
+        assert ImageStat.Stat(ImageChops.difference(r, b)).mean[0] > 0.5
+        # Crisp dark ink in the text region.
+        ink_region = page.crop((90, 120, 800, 220)).convert("L")
+        assert ink_region.getextrema()[0] < 90
+        # Bright phone-scanned paper background in an unprinted margin strip.
+        paper = ImageStat.Stat(page.crop((48, 650, 95, 850)))
+        assert all(232 < ch < 255 for ch in paper.mean)
+        assert max(paper.stddev) < 8
     assert pages[0].crop((800, 500, 900, 600)).tobytes() != pages[1].crop((800, 500, 900, 600)).tobytes()
     assert [p.tobytes() for p in pages] == [p.tobytes() for p in render()]
+
+    # A configured desk background image next to the DB is used for the border backdrop.
+    from PIL import Image
+    Image.new("RGB", (200, 300), (140, 95, 55)).save(hw.bg_path(), "JPEG")
+    with_bg = render()
+    assert with_bg[0].tobytes() != pages[0].tobytes()
+    assert [p.tobytes() for p in with_bg] == [p.tobytes() for p in render()]
+
+    # book_spine hides the desk backdrop along the binding side ("left" or "right").
+    Image.new("RGB", (200, 300), (20, 180, 20)).save(hw.bg_path(), "JPEG")
+    hw.render_pdf("Book page test.", path, seed="spine-check", book_spine="left")
+    left_img = PdfReader(path).pages[0].images[0].image
+    lr, lg, lb = ImageStat.Stat(left_img.crop((0, 300, 8, 1400))).mean
+    assert lr > 100 and lb > 100 and lg - lr < 25  # paper + gutter shadow, never the green desk
+    hw.render_pdf("Book page test.", path, seed="spine-check", book_spine="right")
+    right_img = PdfReader(path).pages[0].images[0].image
+    rr, rg, rb = ImageStat.Stat(right_img.crop((hw.PAGE[0] - 8, 300, hw.PAGE[0], 1400))).mean
+    assert rr > 100 and rb > 100 and rg - rr < 25
+    with pytest.raises(hw.HandwritingError):
+        hw.render_pdf("Book page test.", path, seed="spine-check", book_spine="top")
 
 
 def _small_and_high(data: bytes) -> bytes:

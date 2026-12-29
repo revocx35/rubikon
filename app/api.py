@@ -46,6 +46,7 @@ class HomeworkIn(BaseModel):
     paper: bool = False
     worksheet_base64: str = ""
     placements: list[dict] | None = None
+    book_spine: str = ""
 
 
 class DiscoverIn(BaseModel):
@@ -68,6 +69,7 @@ class ReviseIn(BaseModel):
     paper: bool = False
     worksheet_base64: str = ""
     placements: list[dict] | None = None
+    book_spine: str = ""
 
 
 class NoteIn(BaseModel):
